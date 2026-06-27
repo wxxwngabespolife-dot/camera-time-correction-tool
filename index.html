@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>カメラ時刻補正ツール｜直感図解</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="poster" aria-labelledby="page-title">
+    <section class="hero">
+      <div class="hero__copy">
+        <p class="eyebrow">Camera Time Correction Tool</p>
+        <h1 id="page-title">写真の「ズレた時刻」を<br />一瞬で正しい時系列へ。</h1>
+        <p class="lead">カメラ本体の時計がズレていても大丈夫。基準時刻との差分を入れるだけで、撮影日時をまとめて補正する流れを図解しました。</p>
+      </div>
+      <div class="clock-card" aria-label="時刻補正のイメージ">
+        <div class="clock-card__label">TIME GAP</div>
+        <div class="time-row time-row--wrong"><span>Camera</span><strong>09:12</strong></div>
+        <div class="offset-badge">+ 2h 48m</div>
+        <div class="time-row time-row--right"><span>Real</span><strong>12:00</strong></div>
+      </div>
+    </section>
+
+    <section class="flow" aria-label="3ステップの図解">
+      <article class="step step--input">
+        <div class="step__number">1</div>
+        <div class="step__icon" aria-hidden="true">📷</div>
+        <h2>ズレた写真を読み込む</h2>
+        <p>EXIF の撮影日時を持つ写真をまとめて投入。まずは現状のカメラ時刻を確認します。</p>
+      </article>
+
+      <div class="connector" aria-hidden="true">
+        <span>差分を計算</span>
+      </div>
+
+      <article class="step step--offset">
+        <div class="step__number">2</div>
+        <div class="step__icon" aria-hidden="true">🧭</div>
+        <h2>正しい時刻との差を指定</h2>
+        <p>「カメラでは 09:12、実際は 12:00」のように、基準との差分だけを入力します。</p>
+      </article>
+
+      <div class="connector" aria-hidden="true">
+        <span>一括変換</span>
+      </div>
+
+      <article class="step step--output">
+        <div class="step__number">3</div>
+        <div class="step__icon" aria-hidden="true">✨</div>
+        <h2>全写真が正しい順番に</h2>
+        <p>日時を同じルールで補正。旅程、イベント、複数カメラの写真も自然な時系列に戻ります。</p>
+      </article>
+    </section>
+
+    <section class="comparison" aria-label="補正前後の比較">
+      <div class="timeline timeline--before">
+        <h2>補正前：時刻がバラバラ</h2>
+        <div class="photo-stack">
+          <div class="photo-card"><span>Beach</span><time>07:45</time></div>
+          <div class="photo-card"><span>Lunch</span><time>10:05</time></div>
+          <div class="photo-card"><span>Sunset</span><time>15:20</time></div>
+        </div>
+      </div>
+
+      <div class="magic-arrow" aria-hidden="true">→</div>
+
+      <div class="timeline timeline--after">
+        <h2>補正後：実際の時系列へ</h2>
+        <div class="photo-stack">
+          <div class="photo-card"><span>Beach</span><time>10:33</time></div>
+          <div class="photo-card"><span>Lunch</span><time>12:53</time></div>
+          <div class="photo-card"><span>Sunset</span><time>18:08</time></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="formula" aria-label="補正ロジック">
+      <div class="formula__item formula__item--muted">元の撮影日時</div>
+      <div class="formula__operator">＋</div>
+      <div class="formula__item formula__item--accent">時刻差分</div>
+      <div class="formula__operator">＝</div>
+      <div class="formula__item formula__item--success">補正後の撮影日時</div>
+    </section>
+  </main>
+</body>
+</html>
