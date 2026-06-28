@@ -1,0 +1,9 @@
+{
+  "name": "鑑識係 業務進捗ボード",
+  "short_name": "鑑識進捗",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f1f5f9",
+  "theme_color": "#1e3a8a",
+  "icons": []
+}
