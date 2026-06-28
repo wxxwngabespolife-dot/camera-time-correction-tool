@@ -1,0 +1,2 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+body{font-family:system-ui,'Noto Sans JP',sans-serif;background:#f1f5f9;color:#0f172a}.safe-note{font-size:.78rem;color:#475569}.btn{@apply rounded-lg px-3 py-2 font-semibold shadow-sm}.input{@apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2}.card{@apply rounded-2xl bg-white p-4 shadow-sm border border-slate-200}.badge{@apply rounded-full px-2 py-1 text-xs font-bold}
