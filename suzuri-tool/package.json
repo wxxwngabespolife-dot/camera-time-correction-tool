@@ -1,0 +1,20 @@
+{
+  "name": "suzuri-auto-listing-tool",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SUZURI 自動出品ツール(ローカル専用・非公開ドラフト作成)",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "multer": "^2.0.1",
+    "sharp": "^0.35.3"
+  }
+}

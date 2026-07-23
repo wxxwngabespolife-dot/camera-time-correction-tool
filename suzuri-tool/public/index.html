@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SUZURI 自動出品ツール</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <h1>SUZURI 自動出品ツール</h1>
+  <div id="connStatus" class="conn-status">接続確認中…</div>
+</header>
+
+<nav class="steps">
+  <button class="step-btn" data-step="1">1. 画像選択</button>
+  <button class="step-btn" data-step="2">2. 商品・トリブン設定</button>
+  <button class="step-btn" data-step="3">3. 権利確認</button>
+  <button class="step-btn" data-step="4">4. プレビュー</button>
+  <button class="step-btn" data-step="5">5. 非公開登録</button>
+  <button class="step-btn" data-step="6">6. 登録結果</button>
+</nav>
+
+<main id="app">
+
+  <!-- STEP 1 -->
+  <section class="panel" data-panel="1">
+    <h2>1. 画像選択</h2>
+    <p class="hint">PNG・JPG画像を選びます。元の画像ファイルは削除・上書きされません。</p>
+
+    <div id="dropzone" class="dropzone">ここに画像をドラッグ&ドロップ<br />(または下のボタンで選択)</div>
+    <input type="file" id="fileInput" multiple accept="image/png,image/jpeg" style="display:none" />
+    <button id="btnPickFiles" class="btn">画像ファイルを選ぶ</button>
+
+    <div class="field-row">
+      <label>フォルダから一括登録(パスを入力):</label>
+      <input type="text" id="folderPath" placeholder="例: C:\\Users\\you\\Desktop\\suzuri_images" />
+      <button id="btnScanFolder" class="btn">フォルダを読み込む</button>
+    </div>
+
+    <div class="field-row">
+      <label>CSVで設定を読み込む(任意):</label>
+      <input type="file" id="csvInput" accept=".csv" />
+      <a href="/api/csv/sample" class="btn-link">サンプルCSVをダウンロード</a>
+    </div>
+
+    <h3>読み込んだ画像</h3>
+    <table class="data-table" id="imageTable">
+      <thead><tr><th>使用</th><th>ファイル名</th><th>サイズ</th><th>解像度</th><th>透過</th><th>検査結果</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="nav-row">
+      <span></span>
+      <div>
+        <button class="btn" id="save1">保存</button>
+        <button class="btn primary" id="next1">次へ</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 2 -->
+  <section class="panel" data-panel="2" hidden>
+    <h2>2. 商品・トリブン設定</h2>
+    <p class="hint">SUZURI公式APIから現在販売可能な商品を取得します。itemId等はコードに固定せず、毎回ここで取得した情報のみを使います。</p>
+    <button id="btnRefreshItems" class="btn">商品一覧を更新</button>
+
+    <div class="field-row">
+      <label>基本トリブン(利益上乗せ)金額:</label>
+      <input type="number" id="basePrice" value="500" min="0" step="10" /> 円
+    </div>
+
+    <h3>作成する商品種類(複数選択可)</h3>
+    <div id="itemList" class="item-list"></div>
+
+    <h3>画像ごとの商品名・説明文</h3>
+    <button id="btnAiAll" class="btn">全画像にAI候補を一括生成</button>
+    <table class="data-table" id="titleTable">
+      <thead><tr><th>ファイル名</th><th>商品名</th><th>説明文</th><th>AI生成</th><th>注意</th></tr></thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="nav-row">
+      <button class="btn" id="back2">戻る</button>
+      <div>
+        <button class="btn" id="save2">保存</button>
+        <button class="btn primary" id="next2">次へ</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3 -->
+  <section class="panel" data-panel="3" hidden>
+    <h2>3. 権利確認</h2>
+    <p class="hint warn">
+      本ツールは「権利侵害がない」ことを判定・保証しません。登録前に、ご自身の責任で以下を確認してください。
+      有名キャラクター・ブランド・芸能人・他人の作品に似ている可能性がある場合はチェックしてください。その場合、自動公開は行われません(下書きのみ)。
+    </p>
+    <table class="data-table" id="rightsTable">
+      <thead>
+        <tr>
+          <th>ファイル名</th><th>著作権</th><th>商標権</th><th>肖像権</th><th>パブリシティ権</th>
+          <th>類似リスクあり</th><th>AI生成画像</th><th>生成サービス名</th><th>商用利用可否</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <div class="nav-row">
+      <button class="btn" id="back3">戻る</button>
+      <div>
+        <button class="btn" id="save3">保存</button>
+        <button class="btn primary" id="next3">次へ</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 4 -->
+  <section class="panel" data-panel="4" hidden>
+    <h2>4. プレビュー(ドライラン)</h2>
+    <p class="hint">SUZURIへはまだ何も送信されません。送信予定内容を確認してください。</p>
+    <button id="btnDryRun" class="btn primary">ドライラン実行</button>
+    <table class="data-table" id="dryRunTable">
+      <thead><tr><th>ファイル名</th><th>商品</th><th>商品名</th><th>説明文</th><th>価格</th><th>判定</th><th>理由</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="nav-row">
+      <button class="btn" id="back4">戻る</button>
+      <div>
+        <button class="btn primary" id="next4">次へ</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 5 -->
+  <section class="panel" data-panel="5" hidden>
+    <h2>5. 非公開登録</h2>
+    <p class="hint warn">登録される商品は必ず「非公開・下書き」です。公開はこの画面からは行いません。</p>
+    <p id="testStatus" class="hint"></p>
+    <button id="btnTestRegister" class="btn primary">まずテスト登録(画像1枚・商品1種類のみ)</button>
+    <button id="btnBulkRegister" class="btn" disabled>一括登録(テスト成功後に有効化)</button>
+    <button id="btnRetryFailed" class="btn">失敗分だけ再試行</button>
+    <div id="registerLog" class="log-box"></div>
+    <div class="nav-row">
+      <button class="btn" id="back5">戻る</button>
+      <div>
+        <button class="btn primary" id="next5">結果を見る</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 6 -->
+  <section class="panel" data-panel="6" hidden>
+    <h2>6. 登録結果</h2>
+    <button id="btnRefreshHistory" class="btn">最新の結果に更新</button>
+    <a href="/api/history/export.csv" class="btn-link">結果をCSVでダウンロード</a>
+    <table class="data-table" id="historyTable">
+      <thead><tr><th>日時</th><th>ファイル名</th><th>商品</th><th>状態</th><th>materialId</th><th>productId</th><th>商品URL</th><th>理由</th><th>公開</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="nav-row">
+      <button class="btn" id="back6">戻る</button>
+      <span></span>
+    </div>
+  </section>
+
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

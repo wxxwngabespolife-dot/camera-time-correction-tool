@@ -1,0 +1,10 @@
+{
+  "_source": "https://help.suzuri.jp/hc/ja/articles/221275188 (SUZURI公式ヘルプ: アイテムごとの推奨画像サイズ)",
+  "_note": "確認済みの値のみ登録しています。未登録のアイテムは公式ヘルプページで都度ご確認ください。",
+  "tshirt": {
+    "label": "Tシャツ",
+    "widthPx": 2520,
+    "heightPx": 2992,
+    "dpi": 72
+  }
+}
