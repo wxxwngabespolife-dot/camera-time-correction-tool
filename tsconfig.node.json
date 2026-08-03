@@ -4,7 +4,12 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowSyntheticDefaultImports": true,
-    "types": ["vitest/config"]
+    "strict": true,
+    "skipLibCheck": true,
+    // プロジェクト参照では emit を止められないため、
+    // 出力をリポジトリ外(node_modules配下)へ逃がして作業ツリーを汚さない。
+    "outDir": "./node_modules/.tmp/tsconfig-node",
+    "types": ["node", "vitest/config"]
   },
   "include": ["vite.config.ts"]
 }
