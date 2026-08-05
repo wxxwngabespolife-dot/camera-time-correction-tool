@@ -14,6 +14,7 @@ import {
   type Task,
   warningMessage,
 } from "./domain";
+import IncidentReport, { incidentStorageKeys } from "./IncidentReport";
 const KEY = "forensics-board-tasks-v1";
 function blank(): Task {
   const now = new Date().toISOString();
@@ -47,6 +48,7 @@ function saveAll(t: Task[]) {
 }
 const screens = [
   "ダッシュボード",
+  "事案報告書作成",
   "鑑識用務一覧",
   "記録用務一覧",
   "新規タスク作成",
@@ -81,9 +83,20 @@ export default function App() {
   const remove = (id: string) => {
     if (confirm("削除しますか。")) persist(tasks.filter((t) => t.id !== id));
   };
+  const notify = (m: string) => {
+    setToast(m);
+    setTimeout(() => setToast(""), 1800);
+  };
+  const addTasks = (added: Task[]) => {
+    const text = added.map((t) => userEnteredText(t)).join("\n");
+    if (hasSensitiveText(text) && !confirm(warningMessage)) return;
+    persist([...added, ...tasks]);
+  };
   const view =
     screen === "ダッシュボード" ? (
       <Dashboard tasks={tasks} />
+    ) : screen === "事案報告書作成" ? (
+      <IncidentReport toast={notify} addTasks={addTasks} />
     ) : screen.includes("一覧") ? (
       <List
         tasks={tasks}
@@ -97,13 +110,7 @@ export default function App() {
     ) : screen === "新規タスク作成" ? (
       <Editor initial={editing || blank()} save={upsert} />
     ) : screen === "Signal共有文生成" ? (
-      <Signal
-        tasks={tasks}
-        toast={(m) => {
-          setToast(m);
-          setTimeout(() => setToast(""), 1800);
-        }}
-      />
+      <Signal tasks={tasks} toast={notify} />
     ) : screen === "月〆チェック" ? (
       <MonthEnd tasks={tasks} />
     ) : screen === "設定" ? (
@@ -519,7 +526,13 @@ function Settings({
       </button>
       <button
         className="btn bg-red-700 text-white"
-        onClick={() => confirm("全削除しますか") && persist([])}
+        onClick={() => {
+          if (!confirm("タスクと事案報告書（文字起こしを含む）を全削除しますか"))
+            return;
+          for (const k of incidentStorageKeys) localStorage.removeItem(k);
+          persist([]);
+          location.reload();
+        }}
       >
         localStorage全削除
       </button>
