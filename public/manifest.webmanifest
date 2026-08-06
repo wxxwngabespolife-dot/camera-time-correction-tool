@@ -1,6 +1,6 @@
 {
-  "name": "鑑識係 業務進捗ボード",
-  "short_name": "鑑識進捗",
+  "name": "世帯資産ボード",
+  "short_name": "資産ボード",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f1f5f9",
