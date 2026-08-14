@@ -153,6 +153,41 @@ export const isOverdue = (
 ) => !!t.dueDate && t.status !== "完了" && t.dueDate < today;
 export const signalText = (t: Task) =>
   `【業務進捗】\n区分：${t.category}\n用務：${t.type}\n係内番号：${t.internalNo}\n担当：${t.assignee}\n状態：${isOverdue(t) ? "期限超過" : t.status}\n残作業：${t.remaining || "なし"}\n期限：${t.dueDate || "未設定"}\n係長確認：${t.chiefCheck ? "あり" : "なし"}`;
+export type ShareOutcome = "shared" | "cancelled" | "copied";
+export type ShareDeps = {
+  share?: (data: { text: string }) => Promise<void>;
+  canShare?: (data: { text: string }) => boolean;
+  copy: (text: string) => Promise<void>;
+};
+const isAbort = (e: unknown) =>
+  typeof e === "object" && e !== null && (e as { name?: string }).name === "AbortError";
+export const shareSignalText = async (
+  text: string,
+  deps: ShareDeps,
+): Promise<ShareOutcome> => {
+  const data = { text };
+  if (deps.share && (!deps.canShare || deps.canShare(data))) {
+    try {
+      await deps.share(data);
+      return "shared";
+    } catch (e) {
+      if (isAbort(e)) return "cancelled";
+    }
+  }
+  await deps.copy(text);
+  return "copied";
+};
+export const browserShareDeps = (): ShareDeps => ({
+  share:
+    typeof navigator.share === "function"
+      ? (d) => navigator.share(d)
+      : undefined,
+  canShare:
+    typeof navigator.canShare === "function"
+      ? (d) => navigator.canShare(d)
+      : undefined,
+  copy: (t) => navigator.clipboard.writeText(t),
+});
 export const sampleTasks = (): Task[] => [
   {
     id: crypto.randomUUID(),
