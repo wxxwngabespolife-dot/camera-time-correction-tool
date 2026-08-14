@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   hasSensitiveText,
   isOverdue,
+  shareSignalText,
   signalText,
   userEnteredText,
   type Task,
@@ -51,5 +52,45 @@ describe("domain", () => {
   it("期限超過を判定する", () => {
     expect(isOverdue(task, "2026-01-02")).toBe(true);
     expect(isOverdue({ ...task, status: "完了" }, "2026-01-02")).toBe(false);
+  });
+});
+
+describe("shareSignalText", () => {
+  it("共有シートに本文だけを渡す", async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    const copy = vi.fn().mockResolvedValue(undefined);
+    expect(await shareSignalText("本文", { share, copy })).toBe("shared");
+    expect(share).toHaveBeenCalledWith({ text: "本文" });
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it("共有シート非対応ならコピーにフォールバックする", async () => {
+    const copy = vi.fn().mockResolvedValue(undefined);
+    expect(await shareSignalText("本文", { copy })).toBe("copied");
+    expect(copy).toHaveBeenCalledWith("本文");
+  });
+
+  it("canShareが拒否したらコピーにフォールバックする", async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    const copy = vi.fn().mockResolvedValue(undefined);
+    expect(
+      await shareSignalText("本文", { share, canShare: () => false, copy }),
+    ).toBe("copied");
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  it("利用者が共有を中止したらコピーしない", async () => {
+    const abort = Object.assign(new Error("abort"), { name: "AbortError" });
+    const share = vi.fn().mockRejectedValue(abort);
+    const copy = vi.fn().mockResolvedValue(undefined);
+    expect(await shareSignalText("本文", { share, copy })).toBe("cancelled");
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it("共有が失敗したらコピーにフォールバックする", async () => {
+    const share = vi.fn().mockRejectedValue(new Error("失敗"));
+    const copy = vi.fn().mockResolvedValue(undefined);
+    expect(await shareSignalText("本文", { share, copy })).toBe("copied");
+    expect(copy).toHaveBeenCalledWith("本文");
   });
 });

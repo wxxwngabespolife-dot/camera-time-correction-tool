@@ -1,11 +1,13 @@
 import { useState } from "react";
 import {
+  browserShareDeps,
   categories,
   checklistMap,
   hasSensitiveText,
   isOverdue,
   priorities,
   sampleTasks,
+  shareSignalText,
   signalText,
   statuses,
   taskTypes,
@@ -116,7 +118,7 @@ export default function App() {
       <header className="bg-blue-950 text-white p-4 sticky top-0 z-10">
         <h1 className="text-xl font-bold">鑑識係 業務進捗ボード</h1>
         <p className="text-xs text-blue-100">
-          外部通信なし・localStorage保存・Signalへ直接送信しません
+          外部通信なし・localStorage保存・自動送信なし（送信は共有先で確認）
         </p>
       </header>
       <nav className="p-2 grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -443,17 +445,27 @@ function Signal({
   const [id, setId] = useState(tasks[0]?.id || "");
   const t = tasks.find((x) => x.id === id);
   const text = t ? signalText(t) : "";
+  const confirmed = () =>
+    !t ||
+    !hasSensitiveText(
+      [t.internalNo, t.assignee, t.remaining, t.chiefCheck].join("\n"),
+    ) ||
+    confirm(warningMessage);
   const copy = async () => {
-    if (
-      t &&
-      hasSensitiveText(
-        [t.internalNo, t.assignee, t.remaining, t.chiefCheck].join("\n"),
-      ) &&
-      !confirm(warningMessage)
-    )
-      return;
+    if (!confirmed()) return;
     await navigator.clipboard.writeText(text);
     toast("コピーしました");
+  };
+  const share = async () => {
+    if (!confirmed()) return;
+    const outcome = await shareSignalText(text, browserShareDeps());
+    toast(
+      outcome === "shared"
+        ? "共有先アプリに渡しました。送信操作は共有先で確認してください。"
+        : outcome === "cancelled"
+          ? "共有を中止しました。"
+          : "共有シート非対応のためコピーしました。",
+    );
   };
   return (
     <div className="card space-y-3">
@@ -469,13 +481,21 @@ function Signal({
         ))}
       </select>
       <pre className="bg-slate-100 p-3 rounded whitespace-pre-wrap">{text}</pre>
-      <button
-        className="btn bg-green-700 text-white"
-        onClick={copy}
-        disabled={!t}
-      >
-        コピー
-      </button>
+      <div className="flex gap-2">
+        <button
+          className="btn bg-green-700 text-white"
+          onClick={share}
+          disabled={!t}
+        >
+          Signalへ共有
+        </button>
+        <button className="btn bg-white" onClick={copy} disabled={!t}>
+          コピー
+        </button>
+      </div>
+      <p className="text-xs text-slate-600">
+        共有シートでSignalを選ぶと本文が渡されます。送信ボタンはSignal側で利用者が押します。本アプリが自動送信することはありません。
+      </p>
     </div>
   );
 }
