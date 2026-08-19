@@ -95,11 +95,26 @@ describe("メタ情報の引き上げ", () => {
     expect(out).toContain('<div id="root"></div>');
   });
 
-  it("相対順序を保つ", () => {
-    const html = '<meta charset="utf-8"><title>T</title><meta name="a" content="b">';
+  it("charset を最優先で先頭に出す", () => {
+    // 文字コードが確定する前に非ASCIIのタイトルが解析されると化けるため、
+    // charset は <title> より前でなければならない。
+    const html = '<style>x</style><title>報告書</title><meta charset="utf-8">';
     const out = hoistHead(html);
-    // title を先に拾い、次に meta を出現順で拾う。
-    expect(out).toBe('<title>T</title><meta charset="utf-8"><meta name="a" content="b">');
+    expect(out.indexOf("charset")).toBeLessThan(out.indexOf("<title>"));
+    expect(out.indexOf('<meta charset="utf-8">')).toBe(0);
+  });
+
+  it("charset・title・その他metaの順に並べる", () => {
+    const html = '<meta name="a" content="b"><title>T</title><meta charset="utf-8">';
+    expect(hoistHead(html)).toBe(
+      '<meta charset="utf-8"><title>T</title><meta name="a" content="b">',
+    );
+  });
+
+  it("charset は仕様上の探索範囲（先頭1024バイト）に収まる", () => {
+    const big = "<style>" + "a{}".repeat(20000) + "</style>";
+    const out = hoistHead(`${big}<title>報告書</title><meta charset="utf-8">`);
+    expect(out.indexOf("charset")).toBeLessThan(1024);
   });
 
   it("引き上げる対象が無ければそのまま返す", () => {

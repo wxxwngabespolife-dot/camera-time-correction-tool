@@ -81,6 +81,18 @@ export const storageAvailable = (store: Store | undefined): boolean => {
   }, false);
 };
 
+/**
+ * file:// で開かれているか。
+ *
+ * ブラウザは file:// の保存領域をファイル単位ではなくまとめて1つ持つ。
+ * このため、同じ端末の同じブラウザを使う人どうしは、別々のコピーを開いていても
+ * 保存した下書きを互いに読める。共用端末へ配る場合の注意喚起に用いる。
+ */
+export const isSharedFileStorage = (loc?: { protocol: string }): boolean => {
+  const l = loc ?? (typeof location === "undefined" ? undefined : location);
+  return l?.protocol === "file:";
+};
+
 /** ブラウザの localStorage。取得自体が例外になる環境があるため保護する。 */
 export const browserStore = (): Store | undefined => {
   try {

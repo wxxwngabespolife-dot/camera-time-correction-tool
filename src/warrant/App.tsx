@@ -58,6 +58,7 @@ import {
 
 import {
   browserStore,
+  isSharedFileStorage,
   loadDraft,
   loadPersist,
   saveDraft,
@@ -65,6 +66,7 @@ import {
   storageAvailable,
   wipe as wipeStore,
 } from "./storage";
+import { currentBuildLabel } from "./buildInfo";
 
 // 保存領域はモジュール読み込み時に一度だけ取得する。
 const store = browserStore();
@@ -112,6 +114,7 @@ export default function App() {
           <h1 className="text-lg font-bold">強制捜査必要性 報告書作成支援</h1>
           <p className="text-xs text-slate-300">
             外部通信なし・端末内処理のみ／{persist ? "この端末に保存中" : "保存しない設定（画面を閉じると消えます）"}
+            <span className="ml-2 text-slate-400">{currentBuildLabel()}</span>
           </p>
           <span className="ml-auto text-xs">
             <ScoreBadge score={summary.score} required={summary.counts.必須} />
@@ -1587,6 +1590,7 @@ function StorageScreen({
 }) {
   const [json, setJson] = useState("");
   const available = storageAvailable(store);
+  const sharedStorage = isSharedFileStorage();
 
   const changePersist = (v: boolean) => {
     setPersist(v);
@@ -1620,6 +1624,17 @@ function StorageScreen({
           <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
             このブラウザでは保存領域が使えません。入力は続けられますが、画面を閉じると消えます。
           </p>
+        )}
+        {sharedStorage && (
+          <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm space-y-1">
+            <p className="font-bold text-red-800">
+              このファイルは端末上のファイルとして開かれています。保存すると、同じ端末の同じブラウザを使う人に下書きが読まれます。
+            </p>
+            <p className="text-red-900">
+              ブラウザは、この開き方のときファイルごとに保存領域を分けません。別の場所に置いたコピーを開いた人にも、保存した内容が見えます。
+              <b>複数人で使う端末では「保存しない」のまま使用してください。</b>
+            </p>
+          </div>
         )}
         <Toggle
           label="この端末（ブラウザ）に下書きを保存する"

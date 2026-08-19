@@ -72,25 +72,40 @@ export const inlineHtml = (html: string, input: InlineInput): string => {
 };
 
 /**
- * <title> と <meta> を文書の先頭へ引き上げる。
+ * <meta charset>・<title>・その他の <meta> を、この順で文書の先頭へ引き上げる。
  *
  * Viteは <head> を持たないHTMLに対して <style> と <script> を先頭へ差し込むため、
  * 畳み込み後は数十万バイトのコードがメタ情報の前に来てしまう。それでは
- * ・ブラウザがタブのタイトルを決めるまでにコード全体の解析を待つ
- * ・先頭の一定量だけを読んでタイトルを拾う配信先がタイトルを見つけられない
- * という不都合が生じる。相対順序は保ったまま前に出す。
+ * ・文字コードの宣言が仕様上の探索範囲（先頭1024バイト）から外れる。
+ *   charset を返さないサーバから配信されると、日本語が誤って解釈され
+ *   コード中の文字列リテラルが壊れてスクリプト全体が動かなくなる。
+ * ・ブラウザがタブのタイトルを決めるまでにコード全体の解析を待つ。
+ * ・先頭の一定量だけを読んでタイトルを拾う配信先がタイトルを見つけられない。
+ * という不都合が生じる。
+ *
+ * charset は最優先で先頭に出す。タイトルに非ASCII文字が含まれる場合、
+ * 文字コードが確定する前に解析されると化けるため、<title> より前に置く。
  */
 export const hoistHead = (html: string): string => {
-  const hoisted: string[] = [];
+  let charset = "";
+  const titles: string[] = [];
+  const metas: string[] = [];
+
   const rest = html
+    .replace(/<meta\b[^>]*\bcharset\s*=[^>]*>/gi, (tag) => {
+      if (!charset) charset = tag;
+      return "";
+    })
     .replace(/<title>[\s\S]*?<\/title>/gi, (tag) => {
-      hoisted.push(tag);
+      titles.push(tag);
       return "";
     })
     .replace(/<meta\b[^>]*>/gi, (tag) => {
-      hoisted.push(tag);
+      metas.push(tag);
       return "";
     });
+
+  const hoisted = [charset, ...titles, ...metas].filter(Boolean);
   if (hoisted.length === 0) return html;
   return `${hoisted.join("")}${rest.replace(/^\s+/, "")}`;
 };

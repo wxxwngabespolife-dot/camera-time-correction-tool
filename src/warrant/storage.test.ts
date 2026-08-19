@@ -7,6 +7,7 @@ import {
   loadPersist,
   saveDraft,
   setPersist,
+  isSharedFileStorage,
   storageAvailable,
   wipe,
   type Store,
@@ -141,5 +142,18 @@ describe("保存領域が使えない環境", () => {
   it("使える環境では利用可と判定し、痕跡を残さない", () => {
     expect(storageAvailable(store)).toBe(true);
     expect(store.map.size).toBe(0);
+  });
+});
+
+describe("file:// の保存領域", () => {
+  // ブラウザは file:// の保存領域をファイル単位で分けない。
+  // 共用端末では、別のコピーを開いた人にも下書きが読める。
+  it("file:// なら共有と判定する", () => {
+    expect(isSharedFileStorage({ protocol: "file:" })).toBe(true);
+  });
+
+  it("http/https は共有と判定しない", () => {
+    expect(isSharedFileStorage({ protocol: "https:" })).toBe(false);
+    expect(isSharedFileStorage({ protocol: "http:" })).toBe(false);
   });
 });

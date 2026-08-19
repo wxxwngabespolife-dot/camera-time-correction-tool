@@ -12,6 +12,9 @@ export default defineConfig(({ mode }) => {
   const single = mode === "single";
 
   return {
+    // 配布物の版として画面に表示する。複数人へ配ったとき、手元のコピーが
+    // 最新かどうかを利用者自身が確認できるようにする。
+    define: { __BUILD_TIME__: JSON.stringify(new Date().toISOString()) },
     // 単一ファイルでは相対参照にしておく（畳み込めない参照が残った場合の保険）。
     base: single ? "./" : "/",
     // 単一ファイルでは public/ の同梱物も出さない。成果物を warrant.html 1つに限る。
