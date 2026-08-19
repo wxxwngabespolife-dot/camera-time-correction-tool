@@ -17,6 +17,9 @@ body {
 }
 .input {
   @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2;
+  /* 入力欄の既定の最小幅（date/time は特に広い）で親を押し広げないようにする。
+     狭い画面で横スクロールが出るのを防ぐ。 */
+  min-width: 0;
 }
 .card {
   @apply rounded-2xl bg-white p-4 shadow-sm border border-slate-200;

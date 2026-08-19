@@ -127,7 +127,8 @@ export default function App() {
           <button
             key={s}
             onClick={() => setScreen(s)}
-            className={`rounded-lg px-2 py-2 text-xs font-semibold border transition ${
+            // 指で押す前提。高さは iOS のタップ領域の目安（44px）を下回らないようにする。
+            className={`min-h-[44px] rounded-lg px-2 py-2 text-xs font-semibold border transition ${
               screen === s
                 ? "bg-blue-800 text-white border-blue-800"
                 : "bg-white text-slate-700 border-slate-200 hover:border-slate-400"
@@ -204,7 +205,7 @@ function CaseScreen({ r, set, setR }: ScreenProps) {
 
       <Section title="書式（宛先・作成者）" basis="犯罪捜査規範第13条">
         <DateField label="作成年月日" value={r.docDate} onChange={(v) => set("docDate", v)} />
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Text
             label="宛先（所属長）"
             value={r.addresseeOffice}
@@ -292,7 +293,7 @@ function CaseScreen({ r, set, setR }: ScreenProps) {
           </select>
         </Field>
 
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Text
             label="罪名"
             value={r.crimeName}
@@ -330,7 +331,7 @@ function CaseScreen({ r, set, setR }: ScreenProps) {
         title="求める強制処分"
         note="選択した処分に応じて、記載すべき節と別紙、審査項目が切り替わります。"
       >
-        <div className="grid sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {(Object.keys(measureLabels) as MeasureKey[]).map((k) => (
             <label
               key={k}
@@ -354,7 +355,7 @@ function CaseScreen({ r, set, setR }: ScreenProps) {
       </Section>
 
       <Section title="犯罪日時及び場所" basis="刑訴規則第142条第1項第2号">
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <DateField
             label="犯罪日時（始期）の日付"
             value={r.crimeFrom.date}
@@ -614,7 +615,7 @@ function SuspectsScreen({ r, set }: ScreenProps) {
                   </SmallButton>
                 )}
               </div>
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Text label="氏名" value={s.name} onChange={(v) => patch(id, { name: v })} />
                 <Text
                   label="ふりがな"
@@ -755,7 +756,7 @@ function PeopleScreen({ r, set }: ScreenProps) {
                   削除
                 </SmallButton>
               </div>
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label="区分">
                   <select
                     className="input"
@@ -1218,7 +1219,7 @@ function PlacesScreen({ r, set }: ScreenProps) {
                     削除
                   </SmallButton>
                 </div>
-                <div className="grid sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Field label="種別">
                     <select
                       className="input"

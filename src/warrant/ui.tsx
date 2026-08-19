@@ -83,14 +83,15 @@ export function DateField({
   const wareki = formatWarekiDate(value);
   return (
     <Field label={label} hint={hint}>
-      <div className="flex items-center gap-2">
+      {/* 狭い画面では和暦の表示を下段へ折り返す。日付入力は min-w-0 で縮められるようにする。 */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <input
-          className="input"
+          className="input min-w-0 flex-1"
           type="date"
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
-        <span className="text-sm text-slate-600 whitespace-nowrap min-w-[8.5rem]">
+        <span className="text-sm text-slate-600 whitespace-nowrap sm:min-w-[8.5rem]">
           {wareki || "—"}
         </span>
       </div>
