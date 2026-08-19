@@ -1,0 +1,1448 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  blankEvidence,
+  blankFinding,
+  blankPerson,
+  blankPlace,
+  blankProgress,
+  blankReport,
+  blankSeizure,
+  blankSuspect,
+  concealTargets,
+  escapeFactors,
+  measureBasis,
+  measureLabels,
+  personRoles,
+  phrases,
+  placeKinds,
+  seizureCatalog,
+  type MeasureKey,
+  type Person,
+  type PersonRole,
+  type Report,
+  type SearchPlace,
+  type Suspect,
+} from "./domain";
+import {
+  composeArrestBrief,
+  composeAll,
+  composeAttachmentText,
+  composeReport,
+  composeWarrantSheet,
+} from "./compose";
+import { review, summarize, type Finding, type Severity } from "./review";
+import { formatCrimePeriod, todayIso } from "./wareki";
+import {
+  CheckGroup,
+  DangerButton,
+  DateField,
+  Field,
+  LongText,
+  Repeater,
+  Section,
+  SmallButton,
+  Text,
+  TimeField,
+  Toggle,
+} from "./ui";
+
+const DRAFT_KEY = "warrant-report-draft-v1";
+const PERSIST_KEY = "warrant-report-persist-v1";
+
+const screens = [
+  "事件・処分",
+  "被疑者",
+  "関係者",
+  "捜査の経過",
+  "強制捜査の必要性",
+  "場所・目的物",
+  "疎明審査",
+  "出力",
+  "保存・消去",
+] as const;
+type Screen = (typeof screens)[number];
+
+const loadPersist = () => {
+  try {
+    return localStorage.getItem(PERSIST_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const loadDraft = (): Report => {
+  const fresh = blankReport(todayIso());
+  try {
+    if (localStorage.getItem(PERSIST_KEY) !== "1") return fresh;
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return fresh;
+    const parsed = JSON.parse(raw) as Report;
+    return parsed?.version === 1 ? { ...fresh, ...parsed } : fresh;
+  } catch {
+    return fresh;
+  }
+};
+
+export default function App() {
+  const [r, setR] = useState<Report>(loadDraft);
+  const [screen, setScreen] = useState<Screen>("事件・処分");
+  const [persist, setPersist] = useState(loadPersist);
+  const [toast, setToast] = useState("");
+
+  const findings = useMemo(() => review(r), [r]);
+  const summary = useMemo(() => summarize(findings), [findings]);
+
+  useEffect(() => {
+    if (!persist) return;
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(r));
+    } catch {
+      /* 保存領域が使えない環境では保存を諦め、入力は継続できるようにする。 */
+    }
+  }, [r, persist]);
+
+  const notify = (m: string) => {
+    setToast(m);
+    setTimeout(() => setToast(""), 2200);
+  };
+
+  const set = <K extends keyof Report>(k: K, v: Report[K]) => setR((p) => ({ ...p, [k]: v }));
+
+  const props = { r, set, notify };
+
+  return (
+    <div className="min-h-screen">
+      <header className="bg-slate-900 text-white px-4 py-3 sticky top-0 z-20 no-print">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-4 gap-y-1">
+          <h1 className="text-lg font-bold">強制捜査必要性 報告書作成支援</h1>
+          <p className="text-xs text-slate-300">
+            外部通信なし・端末内処理のみ／{persist ? "この端末に保存中" : "保存しない設定（画面を閉じると消えます）"}
+          </p>
+          <span className="ml-auto text-xs">
+            <ScoreBadge score={summary.score} required={summary.counts.必須} />
+          </span>
+        </div>
+      </header>
+
+      <nav className="no-print px-3 pt-3 max-w-6xl mx-auto grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-1.5">
+        {screens.map((s) => (
+          <button
+            key={s}
+            onClick={() => setScreen(s)}
+            className={`rounded-lg px-2 py-2 text-xs font-semibold border transition ${
+              screen === s
+                ? "bg-blue-800 text-white border-blue-800"
+                : "bg-white text-slate-700 border-slate-200 hover:border-slate-400"
+            }`}
+          >
+            {s}
+            {s === "疎明審査" && summary.counts.必須 > 0 && (
+              <span className="ml-1 rounded-full bg-red-600 text-white px-1.5">
+                {summary.counts.必須}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      <main className="p-3 max-w-6xl mx-auto space-y-4">
+        {screen === "事件・処分" && <CaseScreen {...props} />}
+        {screen === "被疑者" && <SuspectsScreen {...props} />}
+        {screen === "関係者" && <PeopleScreen {...props} />}
+        {screen === "捜査の経過" && <ProgressScreen {...props} />}
+        {screen === "強制捜査の必要性" && <NeedScreen {...props} />}
+        {screen === "場所・目的物" && <PlacesScreen {...props} />}
+        {screen === "疎明審査" && <ReviewScreen findings={findings} summary={summary} />}
+        {screen === "出力" && <OutputScreen r={r} notify={notify} />}
+        {screen === "保存・消去" && (
+          <StorageScreen
+            r={r}
+            setR={setR}
+            persist={persist}
+            setPersist={setPersist}
+            notify={notify}
+          />
+        )}
+      </main>
+
+      {toast && (
+        <div className="no-print fixed bottom-4 left-4 right-4 sm:left-auto sm:w-96 bg-slate-900 text-white p-3 rounded-xl shadow-xl text-sm">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type ScreenProps = {
+  r: Report;
+  set: <K extends keyof Report>(k: K, v: Report[K]) => void;
+  notify: (m: string) => void;
+};
+
+function ScoreBadge({ score, required }: { score: number; required: number }) {
+  const tone =
+    required > 0 ? "bg-red-600" : score >= 96 ? "bg-emerald-600" : "bg-amber-500";
+  return (
+    <span className={`rounded-full px-2.5 py-1 font-bold text-white ${tone}`}>
+      記載充足 {score}％{required > 0 && ` / 必須${required}件`}
+    </span>
+  );
+}
+
+// ── 事件・処分 ────────────────────────────────────────────────
+
+function CaseScreen({ r, set }: ScreenProps) {
+  const period = formatCrimePeriod(r.crimeFrom, r.crimeTo, r.crimeApprox);
+  return (
+    <>
+      <p className="safe-note rounded-xl border border-amber-300 bg-amber-50 p-3">
+        本ツールは入力内容を端末内でのみ処理し、外部へ送信しません。捜査情報を扱うため、共用端末では
+        「保存しない」設定のまま使用し、作業終了後は「保存・消去」から消去してください。
+        生成される文面は起案の下書きであり、事実関係と法的評価は必ず起案者と決裁権者が確認してください。
+      </p>
+
+      <Section title="書式（宛先・作成者）" basis="犯罪捜査規範第13条">
+        <DateField label="作成年月日" value={r.docDate} onChange={(v) => set("docDate", v)} />
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Text
+            label="宛先（所属長）"
+            value={r.addresseeOffice}
+            onChange={(v) => set("addresseeOffice", v)}
+            placeholder="○○警察署長"
+          />
+          <Text
+            label="宛先の官職"
+            value={r.addresseeTitle}
+            onChange={(v) => set("addresseeTitle", v)}
+            placeholder="司法警察員警視"
+          />
+          <Text
+            label="宛先の氏名"
+            value={r.addresseeName}
+            onChange={(v) => set("addresseeName", v)}
+          />
+          <Text
+            label="作成者の所属"
+            value={r.authorOffice}
+            onChange={(v) => set("authorOffice", v)}
+            placeholder="○○警察署"
+          />
+          <Text
+            label="作成者の官職"
+            value={r.authorTitle}
+            onChange={(v) => set("authorTitle", v)}
+            placeholder="司法警察員警部補"
+          />
+          <Text label="作成者の氏名" value={r.authorName} onChange={(v) => set("authorName", v)} />
+          <Text
+            label="標題"
+            value={r.title}
+            onChange={(v) => set("title", v)}
+            hint="通常は「捜査報告書」"
+          />
+          <Text
+            label="取扱区分"
+            value={r.classification}
+            onChange={(v) => set("classification", v)}
+            hint="各ページ冒頭に括弧書きで表示"
+          />
+          <Text
+            label="ページ下部の所属表記"
+            value={r.agency}
+            onChange={(v) => set("agency", v)}
+            placeholder="○○県警察"
+          />
+        </div>
+      </Section>
+
+      <Section title="事件の表示" basis="刑訴法第200条第1項、刑訴規則第142条第1項第5号">
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Text
+            label="罪名"
+            value={r.crimeName}
+            onChange={(v) => set("crimeName", v)}
+            placeholder="恐喝"
+          />
+          <Text
+            label="罰条"
+            value={r.penalCode}
+            onChange={(v) => set("penalCode", v)}
+            placeholder="刑法第249条第1項、同法第60条"
+            hint="共犯なら刑法第60条を併記"
+          />
+        </div>
+      </Section>
+
+      <Section
+        title="求める強制処分"
+        note="選択した処分に応じて、記載すべき節と別紙、審査項目が切り替わります。"
+      >
+        <div className="grid sm:grid-cols-2 gap-2">
+          {(Object.keys(measureLabels) as MeasureKey[]).map((k) => (
+            <label
+              key={k}
+              className={`flex gap-2 items-start rounded-xl border p-3 cursor-pointer transition ${
+                r.measures[k] ? "border-blue-700 bg-blue-50" : "border-slate-200 bg-white"
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={r.measures[k]}
+                onChange={(e) => set("measures", { ...r.measures, [k]: e.target.checked })}
+              />
+              <span>
+                <span className="text-sm font-semibold">{measureLabels[k]}</span>
+                <span className="block text-xs text-slate-500">{measureBasis[k]}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="犯罪日時及び場所" basis="刑訴規則第142条第1項第2号">
+        <div className="grid sm:grid-cols-2 gap-3">
+          <DateField
+            label="犯罪日時（始期）の日付"
+            value={r.crimeFrom.date}
+            onChange={(v) => set("crimeFrom", { ...r.crimeFrom, date: v })}
+          />
+          <TimeField
+            label="始期の時刻"
+            value={r.crimeFrom.time}
+            onChange={(v) => set("crimeFrom", { ...r.crimeFrom, time: v })}
+          />
+          <DateField
+            label="終期の日付"
+            value={r.crimeTo.date}
+            onChange={(v) => set("crimeTo", { ...r.crimeTo, date: v })}
+            hint="同日なら空欄で可"
+          />
+          <TimeField
+            label="終期の時刻"
+            value={r.crimeTo.time}
+            onChange={(v) => set("crimeTo", { ...r.crimeTo, time: v })}
+          />
+        </div>
+        <Toggle
+          label="「頃」を付す"
+          hint="時刻を秒単位まで特定できないときは付します。"
+          checked={r.crimeApprox}
+          onChange={(v) => set("crimeApprox", v)}
+        />
+        <div className="rounded-lg bg-slate-100 p-3 text-sm">
+          書類上の表記: <b>{period || "—"}</b>
+        </div>
+        <LongText
+          label="犯罪場所"
+          rows={2}
+          value={r.crimePlace}
+          onChange={(v) => set("crimePlace", v)}
+          hint="所在地と名称を裏付け捜査結果に基づいて特定します。"
+          placeholder={"○○県○○市○○町二丁目42番地\n株式会社○○　○○店"}
+        />
+      </Section>
+    </>
+  );
+}
+
+// ── 被疑者 ────────────────────────────────────────────────────
+
+function SuspectsScreen({ r, set }: ScreenProps) {
+  const patch = (id: string, p: Partial<Suspect>) =>
+    set(
+      "suspects",
+      r.suspects.map((s) => (s.id === id ? { ...s, ...p } : s)),
+    );
+  const remove = (id: string) =>
+    set(
+      "suspects",
+      r.suspects.filter((s) => s.id !== id),
+    );
+
+  return (
+    <Section
+      title="被疑者"
+      basis="刑訴規則第142条第1項第1号、第143条の3"
+      note="逮捕の必要性は「評価」ではなく「事実」で疎明します。基礎となる事実を選択してから文章化してください。"
+    >
+      <Repeater
+        title={`被疑者 ${r.suspects.length}名`}
+        items={r.suspects}
+        addLabel="被疑者を追加"
+        onAdd={() => set("suspects", [...r.suspects, blankSuspect()])}
+      >
+        {(id, i) => {
+          const s = r.suspects.find((x) => x.id === id)!;
+          return (
+            <>
+              <div className="flex items-center justify-between">
+                <b className="text-sm">被疑者 {i + 1}</b>
+                {r.suspects.length > 1 && (
+                  <SmallButton tone="danger" onClick={() => remove(id)}>
+                    削除
+                  </SmallButton>
+                )}
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Text label="氏名" value={s.name} onChange={(v) => patch(id, { name: v })} />
+                <Text
+                  label="ふりがな"
+                  value={s.kana}
+                  onChange={(v) => patch(id, { kana: v })}
+                />
+                <Text label="本籍" value={s.honseki} onChange={(v) => patch(id, { honseki: v })} />
+                <Text
+                  label="住居"
+                  value={s.jukyo}
+                  onChange={(v) => patch(id, { jukyo: v })}
+                  hint="判明しないときは空欄。出力に「不詳」と入ります。"
+                />
+                <Text
+                  label="附票住所"
+                  value={s.futyo}
+                  onChange={(v) => patch(id, { futyo: v })}
+                  hint="住居不詳のとき、在籍照会結果で人定を補います。"
+                />
+                <Text
+                  label="職業"
+                  value={s.shokugyo}
+                  onChange={(v) => patch(id, { shokugyo: v })}
+                />
+                <Text
+                  label="所属組織・地位"
+                  value={s.soshiki}
+                  onChange={(v) => patch(id, { soshiki: v })}
+                  hint="職業欄に括弧書きで併記されます。"
+                />
+                <DateField
+                  label="生年月日"
+                  value={s.birthDate}
+                  onChange={(v) => patch(id, { birthDate: v })}
+                  hint="犯行日時点の年齢を自動計算します。"
+                />
+                <Text
+                  label="前科前歴"
+                  value={s.zenka}
+                  onChange={(v) => patch(id, { zenka: v })}
+                  placeholder="詐欺、恐喝等10回"
+                />
+                <Text
+                  label="引致場所"
+                  value={s.inchi}
+                  onChange={(v) => patch(id, { inchi: v })}
+                  hint="共犯者と競合させないこと。"
+                  placeholder="○○警察署又は逮捕地を管轄する警察署"
+                />
+              </div>
+
+              {r.measures.arrest && (
+                <div className="space-y-3 rounded-xl border border-blue-200 bg-white p-3">
+                  <p className="text-sm font-bold text-blue-900">
+                    逮捕の必要性（刑訴規則第143条の3）
+                  </p>
+                  <CheckGroup
+                    label="逃亡のおそれを基礎づける事実"
+                    hint="該当する事実を選んでから、下の欄で文章化します。"
+                    options={escapeFactors}
+                    value={s.escapeFactors}
+                    onChange={(v) => patch(id, { escapeFactors: v })}
+                  />
+                  <LongText
+                    label="逃亡のおそれ（記載文）"
+                    value={s.escapeText}
+                    onChange={(v) => patch(id, { escapeText: v })}
+                    phrases={phrases.escape}
+                    vars={{ 前科前歴: s.zenka, 所属組織: s.soshiki }}
+                    rows={3}
+                  />
+                  <CheckGroup
+                    label="罪証隠滅のおそれの対象"
+                    hint="人的隠滅（働きかけの相手）と物的隠滅（対象証拠）を特定します。"
+                    options={concealTargets}
+                    value={s.concealTargets}
+                    onChange={(v) => patch(id, { concealTargets: v })}
+                  />
+                  <LongText
+                    label="罪証隠滅のおそれ（記載文）"
+                    value={s.concealText}
+                    onChange={(v) => patch(id, { concealText: v })}
+                    phrases={phrases.conceal}
+                    vars={{ 所属組織: s.soshiki }}
+                    rows={3}
+                  />
+                  <Toggle
+                    label="本件を否認又は黙秘している"
+                    checked={s.denial}
+                    onChange={(v) => patch(id, { denial: v })}
+                  />
+                </div>
+              )}
+            </>
+          );
+        }}
+      </Repeater>
+    </Section>
+  );
+}
+
+// ── 関係者 ────────────────────────────────────────────────────
+
+function PeopleScreen({ r, set }: ScreenProps) {
+  const patch = (id: string, p: Partial<Person>) =>
+    set(
+      "people",
+      r.people.map((x) => (x.id === id ? { ...x, ...p } : x)),
+    );
+  return (
+    <Section
+      title="被害者・関係者"
+      basis="刑訴法第201条の2（個人特定事項の秘匿措置）"
+      note="秘匿措置を採る場合、住居等を伏せて出力します。"
+    >
+      <Repeater
+        title={`関係者 ${r.people.length}名`}
+        items={r.people}
+        addLabel="関係者を追加"
+        empty="被害者・参考人等を追加してください。"
+        onAdd={() => set("people", [...r.people, blankPerson()])}
+      >
+        {(id, i) => {
+          const p = r.people.find((x) => x.id === id)!;
+          return (
+            <>
+              <div className="flex items-center justify-between">
+                <b className="text-sm">関係者 {i + 1}</b>
+                <SmallButton
+                  tone="danger"
+                  onClick={() =>
+                    set(
+                      "people",
+                      r.people.filter((x) => x.id !== id),
+                    )
+                  }
+                >
+                  削除
+                </SmallButton>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Field label="区分">
+                  <select
+                    className="input"
+                    value={p.role}
+                    onChange={(e) => patch(id, { role: e.target.value as PersonRole })}
+                  >
+                    {personRoles.map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Text label="氏名" value={p.name} onChange={(v) => patch(id, { name: v })} />
+                <Text label="ふりがな" value={p.kana} onChange={(v) => patch(id, { kana: v })} />
+                <DateField
+                  label="生年月日"
+                  value={p.birthDate}
+                  onChange={(v) => patch(id, { birthDate: v })}
+                />
+                <Text label="本籍" value={p.honseki} onChange={(v) => patch(id, { honseki: v })} />
+                <Text label="住居" value={p.jukyo} onChange={(v) => patch(id, { jukyo: v })} />
+                <Text
+                  label="職業"
+                  value={p.shokugyo}
+                  onChange={(v) => patch(id, { shokugyo: v })}
+                />
+              </div>
+              <Toggle
+                label="個人特定事項を秘匿する"
+                hint="住居・本籍・職業を伏せ、秘匿の理由のみを出力します。"
+                checked={p.hidden}
+                onChange={(v) => patch(id, { hidden: v })}
+              />
+              {p.hidden && (
+                <Text
+                  label="秘匿の理由（出力される文言）"
+                  value={p.hiddenReason}
+                  onChange={(v) => patch(id, { hiddenReason: v })}
+                  placeholder="暴力団事件につき秘匿とする"
+                />
+              )}
+            </>
+          );
+        }}
+      </Repeater>
+    </Section>
+  );
+}
+
+// ── 捜査の経過 ────────────────────────────────────────────────
+
+function ProgressScreen({ r, set }: ScreenProps) {
+  return (
+    <>
+      <Section title="端緒・事案の概要" basis="犯罪捜査規範第59条">
+        <LongText
+          label="犯罪発覚の端緒"
+          rows={2}
+          value={r.tansho}
+          onChange={(v) => set("tansho", v)}
+          placeholder="令和○年○月○日、被害者からの被害申告を受理したことによる。"
+        />
+        <LongText
+          label="事案の概要"
+          rows={4}
+          value={r.summary}
+          onChange={(v) => set("summary", v)}
+          hint="誰が、いつ、どこで、誰に対し、何をしたのかを一文で示します。"
+        />
+      </Section>
+
+      <Section
+        title="捜査の経過"
+        basis="刑訴法第199条第1項（嫌疑の相当性）"
+        note="認知、供述要旨、客観証拠の解析結果、裏付け捜査結果を項目立てします。"
+      >
+        <Repeater
+          title={`項目 ${r.progress.length}件`}
+          items={r.progress}
+          addLabel="項目を追加"
+          empty="嫌疑の相当性を支える捜査結果を記載してください。"
+          onAdd={() => set("progress", [...r.progress, blankProgress()])}
+        >
+          {(id, i) => {
+            const p = r.progress.find((x) => x.id === id)!;
+            const move = (d: number) => {
+              const next = [...r.progress];
+              const j = i + d;
+              if (j < 0 || j >= next.length) return;
+              [next[i], next[j]] = [next[j], next[i]];
+              set("progress", next);
+            };
+            return (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <b className="text-sm">（{i + 1}）</b>
+                  <div className="flex gap-1.5">
+                    <SmallButton onClick={() => move(-1)}>↑</SmallButton>
+                    <SmallButton onClick={() => move(1)}>↓</SmallButton>
+                    <SmallButton
+                      tone="danger"
+                      onClick={() =>
+                        set(
+                          "progress",
+                          r.progress.filter((x) => x.id !== id),
+                        )
+                      }
+                    >
+                      削除
+                    </SmallButton>
+                  </div>
+                </div>
+                <Text
+                  label="見出し"
+                  value={p.heading}
+                  onChange={(v) =>
+                    set(
+                      "progress",
+                      r.progress.map((x) => (x.id === id ? { ...x, heading: v } : x)),
+                    )
+                  }
+                  placeholder="被害者の供述要旨"
+                />
+                <LongText
+                  label="本文"
+                  rows={5}
+                  value={p.body}
+                  onChange={(v) =>
+                    set(
+                      "progress",
+                      r.progress.map((x) => (x.id === id ? { ...x, body: v } : x)),
+                    )
+                  }
+                />
+              </>
+            );
+          }}
+        </Repeater>
+      </Section>
+
+      <Section
+        title="被疑事実の特定"
+        basis="刑訴規則第142条第1項第2号"
+        note="何を、何によって特定したのかを対で記載します。"
+      >
+        <Repeater
+          title={`特定事項 ${r.findings.length}件`}
+          items={r.findings}
+          addLabel="特定事項を追加"
+          empty="犯罪日時・場所・被害額等の特定根拠を記載します。"
+          onAdd={() => set("findings", [...r.findings, blankFinding()])}
+        >
+          {(id, i) => {
+            const x = r.findings.find((y) => y.id === id)!;
+            const upd = (p: Partial<typeof x>) =>
+              set(
+                "findings",
+                r.findings.map((y) => (y.id === id ? { ...y, ...p } : y)),
+              );
+            return (
+              <>
+                <div className="flex items-center justify-between">
+                  <b className="text-sm">（{i + 1}）</b>
+                  <SmallButton
+                    tone="danger"
+                    onClick={() =>
+                      set(
+                        "findings",
+                        r.findings.filter((y) => y.id !== id),
+                      )
+                    }
+                  >
+                    削除
+                  </SmallButton>
+                </div>
+                <Text
+                  label="特定する事項"
+                  value={x.label}
+                  onChange={(v) => upd({ label: v })}
+                  placeholder="犯罪日時の特定"
+                />
+                <Text
+                  label="特定の根拠"
+                  value={x.basis}
+                  onChange={(v) => upd({ basis: v })}
+                  placeholder="防犯カメラ映像の解析結果"
+                />
+                <LongText
+                  label="特定した内容"
+                  rows={2}
+                  value={x.value}
+                  onChange={(v) => upd({ value: v })}
+                />
+              </>
+            );
+          }}
+        </Repeater>
+      </Section>
+
+      <Section title="擬律・被疑事実の要旨" basis="刑法第60条、刑訴規則第142条第1項第2号">
+        <LongText
+          label="共犯性の擬律"
+          rows={4}
+          value={r.kyohan}
+          onChange={(v) => set("kyohan", v)}
+          hint="被疑者が複数の場合、各人の関与態様と意思の連絡を示します。"
+        />
+        <LongText
+          label="適用罪名について"
+          rows={4}
+          value={r.tekiyou}
+          onChange={(v) => set("tekiyou", v)}
+          hint="罪数処理や既遂・未遂の擬律に説明を要する場合に記載します。"
+        />
+        <LongText
+          label="被疑事実の要旨（別紙1になります）"
+          rows={5}
+          value={r.hijitsu}
+          onChange={(v) => set("hijitsu", v)}
+          hint="日時・場所・行為・結果・故意を構成要件に対応させて記載します。"
+        />
+      </Section>
+    </>
+  );
+}
+
+// ── 強制捜査の必要性 ──────────────────────────────────────────
+
+function NeedScreen({ r, set }: ScreenProps) {
+  const m = r.measures;
+  return (
+    <>
+      <Section title="疎明資料" basis="刑訴規則第143条">
+        <Repeater
+          title={`疎明資料 ${r.evidences.length}件`}
+          items={r.evidences}
+          addLabel="資料を追加"
+          empty="被害届、供述調書、解析結果報告書、前科調書等を列挙します。"
+          onAdd={() => set("evidences", [...r.evidences, blankEvidence()])}
+        >
+          {(id) => {
+            const e = r.evidences.find((x) => x.id === id)!;
+            return (
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <Text
+                    label="資料名"
+                    value={e.name}
+                    onChange={(v) =>
+                      set(
+                        "evidences",
+                        r.evidences.map((x) => (x.id === id ? { ...x, name: v } : x)),
+                      )
+                    }
+                  />
+                </div>
+                <SmallButton
+                  tone="danger"
+                  onClick={() =>
+                    set(
+                      "evidences",
+                      r.evidences.filter((x) => x.id !== id),
+                    )
+                  }
+                >
+                  削除
+                </SmallButton>
+              </div>
+            );
+          }}
+        </Repeater>
+      </Section>
+
+      <Section title="強制捜査の理由（嫌疑の相当性）" basis="刑訴法第199条第1項">
+        <LongText
+          label="記載文"
+          rows={4}
+          value={r.kengiText}
+          onChange={(v) => set("kengiText", v)}
+          phrases={phrases.kengi}
+        />
+      </Section>
+
+      {m.arrest && (
+        <Section
+          title="逮捕の必要性"
+          basis="刑訴規則第143条の3"
+          note="被疑者ごとの記載は「被疑者」画面で入力します。ここでは全体の結語を確認します。"
+        >
+          <ul className="text-sm space-y-1">
+            {r.suspects.map((s, i) => {
+              const ok = s.escapeText.trim() || s.concealText.trim();
+              return (
+                <li key={s.id} className="flex gap-2">
+                  <span className={ok ? "text-emerald-700" : "text-red-700"}>{ok ? "✓" : "×"}</span>
+                  <span>
+                    被疑者{s.name || i + 1}:{" "}
+                    {ok ? "記載済み" : "逃亡・罪証隠滅のいずれも未記載"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+
+      {m.search && (
+        <Section title="捜索差押えの必要性" basis="刑訴法第218条第1項">
+          <LongText
+            label="存在の蓋然性"
+            rows={5}
+            value={r.searchText}
+            onChange={(v) => set("searchText", v)}
+            phrases={phrases.search}
+            vars={{
+              場所: r.places
+                .filter((p) => p.forSearch && p.label.trim())
+                .map((p) => p.label.trim())
+                .join("、"),
+              目的物: r.seizures.flatMap((g) => g.items).slice(0, 3).join("、"),
+            }}
+            hint="その場所に目的物が存在する蓋然性を、捜査結果に基づいて具体的に示します。"
+          />
+        </Section>
+      )}
+
+      {m.remoteAccess && (
+        <Section
+          title="刑事訴訟法第218条第2項による差押え"
+          basis="刑訴法第218条第2項、第219条第2項"
+          note="複写すべき範囲の記載は令状の必要的記載事項です。"
+        >
+          <LongText
+            label="必要性"
+            rows={6}
+            value={r.remoteText}
+            onChange={(v) => set("remoteText", v)}
+            phrases={phrases.remote}
+          />
+          <LongText
+            label="複写すべき記録媒体の範囲（別紙になります）"
+            rows={5}
+            value={r.remoteScope}
+            onChange={(v) => set("remoteScope", v)}
+            phrases={phrases.remoteScope}
+          />
+        </Section>
+      )}
+
+      {m.inspection && (
+        <Section title="検証の必要性" basis="刑訴法第218条第1項">
+          <LongText
+            label="記載文"
+            rows={4}
+            value={r.inspectionText}
+            onChange={(v) => set("inspectionText", v)}
+            phrases={phrases.inspection}
+            vars={{
+              場所: r.places
+                .filter((p) => p.forInspection && p.label.trim())
+                .map((p) => p.label.trim())
+                .join("、"),
+            }}
+          />
+        </Section>
+      )}
+
+      {m.urine && (
+        <Section title="強制採尿の必要性" basis="最決昭和55年10月23日、刑訴法第218条第1項">
+          <LongText
+            label="記載文"
+            rows={5}
+            value={r.urineText}
+            onChange={(v) => set("urineText", v)}
+            phrases={phrases.urine}
+            hint="任意提出を拒否された経緯、証拠の散逸性、医師による相当な方法によることを記載します。"
+          />
+        </Section>
+      )}
+
+      {m.extendedTerm && (
+        <Section title="7日を超える有効期間の事由" basis="刑訴規則第300条">
+          <LongText
+            label="記載文"
+            rows={3}
+            value={r.termText}
+            onChange={(v) => set("termText", v)}
+            phrases={phrases.term}
+          />
+        </Section>
+      )}
+
+      {m.nightExecution && (
+        <Section
+          title="夜間執行"
+          basis="刑訴法第116条第1項、第222条第3項"
+          note="場所ごとの理由は「場所・目的物」画面で入力します。令状に記載がなければ夜間の執行はできません。"
+        >
+          <ul className="text-sm space-y-1">
+            {r.places.filter((p) => p.nightExecution).length === 0 && (
+              <li className="text-red-700">夜間執行を求める場所が指定されていません。</li>
+            )}
+            {r.places
+              .filter((p) => p.nightExecution)
+              .map((p) => (
+                <li key={p.id} className="flex gap-2">
+                  <span className={p.nightReason.trim() ? "text-emerald-700" : "text-red-700"}>
+                    {p.nightReason.trim() ? "✓" : "×"}
+                  </span>
+                  <span>
+                    {p.label || p.address || "場所未設定"}:{" "}
+                    {p.nightReason.trim() ? "理由記載済み" : "理由未記載"}
+                  </span>
+                </li>
+              ))}
+          </ul>
+        </Section>
+      )}
+    </>
+  );
+}
+
+// ── 場所・目的物 ──────────────────────────────────────────────
+
+function PlacesScreen({ r, set }: ScreenProps) {
+  const [cat, setCat] = useState<string>("共通");
+  const patch = (id: string, p: Partial<SearchPlace>) =>
+    set(
+      "places",
+      r.places.map((x) => (x.id === id ? { ...x, ...p } : x)),
+    );
+
+  return (
+    <>
+      <Section
+        title="捜索差押え・検証をすべき場所"
+        basis="刑訴法第219条第1項"
+        note="1つの場所を捜索差押えと検証の双方に立てることもできます。"
+      >
+        <Repeater
+          title={`場所 ${r.places.length}件`}
+          items={r.places}
+          addLabel="場所を追加"
+          empty="場所を追加してください。"
+          onAdd={() => set("places", [...r.places, blankPlace()])}
+        >
+          {(id, i) => {
+            const p = r.places.find((x) => x.id === id)!;
+            return (
+              <>
+                <div className="flex items-center justify-between">
+                  <b className="text-sm">場所 {i + 1}</b>
+                  <SmallButton
+                    tone="danger"
+                    onClick={() =>
+                      set(
+                        "places",
+                        r.places.filter((x) => x.id !== id),
+                      )
+                    }
+                  >
+                    削除
+                  </SmallButton>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <Field label="種別">
+                    <select
+                      className="input"
+                      value={p.kind}
+                      onChange={(e) =>
+                        patch(id, { kind: e.target.value as SearchPlace["kind"] })
+                      }
+                    >
+                      {placeKinds.map((k) => (
+                        <option key={k}>{k}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Text
+                    label="呼称"
+                    value={p.label}
+                    onChange={(v) => patch(id, { label: v })}
+                    hint="別紙の突合せに使います。"
+                    placeholder="被疑者○○方居室"
+                  />
+                </div>
+                <LongText
+                  label="所在地"
+                  rows={2}
+                  value={p.address}
+                  onChange={(v) => patch(id, { address: v })}
+                />
+                <div className="flex flex-wrap gap-x-5 gap-y-2">
+                  <Toggle
+                    label="捜索差押えをすべき場所"
+                    checked={p.forSearch}
+                    onChange={(v) => patch(id, { forSearch: v })}
+                  />
+                  <Toggle
+                    label="検証をすべき場所"
+                    checked={p.forInspection}
+                    onChange={(v) => patch(id, { forInspection: v })}
+                  />
+                  <Toggle
+                    label="起臥寝食の用に供される場所"
+                    checked={p.dwelling}
+                    onChange={(v) => patch(id, { dwelling: v })}
+                  />
+                  <Toggle
+                    label="夜間執行を求める"
+                    checked={p.nightExecution}
+                    onChange={(v) => patch(id, { nightExecution: v })}
+                  />
+                </div>
+                {p.nightExecution && (
+                  <LongText
+                    label="夜間執行を必要とする事由"
+                    rows={3}
+                    value={p.nightReason}
+                    onChange={(v) => patch(id, { nightReason: v })}
+                    phrases={phrases.night}
+                    vars={{ 店舗名: p.label }}
+                  />
+                )}
+              </>
+            );
+          }}
+        </Repeater>
+      </Section>
+
+      <Section
+        title="差し押さえるべき物"
+        basis="刑訴法第219条第1項、憲法第35条"
+        note="包括的な記載は特定性を欠きます。物の類型ごとに書き分けてください。"
+      >
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+          <p className="text-sm font-semibold">カタログから追加</p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <select
+              className="input max-w-xs"
+              value={cat}
+              onChange={(e) => setCat(e.target.value)}
+            >
+              {Object.keys(seizureCatalog).map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {seizureCatalog[cat].map((item) => (
+              <SmallButton
+                key={item}
+                onClick={() => {
+                  const groups = r.seizures.length > 0 ? r.seizures : [blankSeizure()];
+                  const first = groups[0];
+                  if (first.items.includes(item)) return;
+                  set(
+                    "seizures",
+                    groups.map((g) =>
+                      g.id === first.id ? { ...g, items: [...g.items, item] } : g,
+                    ),
+                  );
+                }}
+              >
+                ＋ {item}
+              </SmallButton>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">
+            最初の別紙に追加されます。関係先ごとに分ける場合は別紙を追加してから編集してください。
+          </p>
+        </div>
+
+        <Repeater
+          title={`別紙 ${r.seizures.length}件`}
+          items={r.seizures}
+          addLabel="別紙を追加"
+          empty="関係先ごとに別紙を作成します。"
+          onAdd={() => set("seizures", [...r.seizures, blankSeizure()])}
+        >
+          {(id) => {
+            const g = r.seizures.find((x) => x.id === id)!;
+            const upd = (items: string[]) =>
+              set(
+                "seizures",
+                r.seizures.map((x) => (x.id === id ? { ...x, items } : x)),
+              );
+            return (
+              <>
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <Field label="対象とする関係先">
+                      <select
+                        className="input"
+                        value={g.placeLabel}
+                        onChange={(e) =>
+                          set(
+                            "seizures",
+                            r.seizures.map((x) =>
+                              x.id === id ? { ...x, placeLabel: e.target.value } : x,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="">（未選択）</option>
+                        {r.places
+                          .filter((p) => p.label.trim())
+                          .map((p) => (
+                            <option key={p.id}>{p.label}</option>
+                          ))}
+                      </select>
+                    </Field>
+                  </div>
+                  <SmallButton
+                    tone="danger"
+                    onClick={() =>
+                      set(
+                        "seizures",
+                        r.seizures.filter((x) => x.id !== id),
+                      )
+                    }
+                  >
+                    削除
+                  </SmallButton>
+                </div>
+                <div className="space-y-1.5">
+                  {g.items.map((item, idx) => (
+                    <div key={idx} className="flex gap-2 items-center">
+                      <span className="text-xs text-slate-500 w-5 text-right">{idx + 1}</span>
+                      <input
+                        className="input flex-1"
+                        value={item}
+                        onChange={(e) =>
+                          upd(g.items.map((x, j) => (j === idx ? e.target.value : x)))
+                        }
+                      />
+                      <SmallButton
+                        tone="danger"
+                        onClick={() => upd(g.items.filter((_, j) => j !== idx))}
+                      >
+                        削除
+                      </SmallButton>
+                    </div>
+                  ))}
+                  <SmallButton onClick={() => upd([...g.items, ""])}>＋ 行を追加</SmallButton>
+                </div>
+              </>
+            );
+          }}
+        </Repeater>
+      </Section>
+    </>
+  );
+}
+
+// ── 疎明審査 ──────────────────────────────────────────────────
+
+const severityStyle: Record<Severity, string> = {
+  必須: "border-red-300 bg-red-50",
+  要確認: "border-amber-300 bg-amber-50",
+  参考: "border-slate-200 bg-white",
+};
+const severityBadge: Record<Severity, string> = {
+  必須: "bg-red-600 text-white",
+  要確認: "bg-amber-500 text-white",
+  参考: "bg-slate-300 text-slate-800",
+};
+
+function ReviewScreen({
+  findings,
+  summary,
+}: {
+  findings: Finding[];
+  summary: ReturnType<typeof summarize>;
+}) {
+  const order: Severity[] = ["必須", "要確認", "参考"];
+  const sorted = [...findings].sort(
+    (a, b) => order.indexOf(a.severity) - order.indexOf(b.severity),
+  );
+  return (
+    <>
+      <Section
+        title="疎明審査"
+        note="決裁及び令状審査で問われる定型的な記載漏れを検出します。指摘が無いことは令状の発付を保証するものではありません。事実関係と法的評価は必ず起案者と決裁権者が確認してください。"
+      >
+        <div className="grid grid-cols-3 gap-3">
+          {order.map((s) => (
+            <div key={s} className="card text-center">
+              <p className="text-xs text-slate-500">{s}</p>
+              <b className="text-3xl">{summary.counts[s]}</b>
+            </div>
+          ))}
+        </div>
+        <div>
+          <div className="flex justify-between text-sm mb-1">
+            <span className="font-semibold">記載充足度</span>
+            <span>{summary.score}％</span>
+          </div>
+          <div className="h-3 rounded-full bg-slate-200 overflow-hidden">
+            <div
+              className={`h-full transition-all ${
+                summary.counts.必須 > 0
+                  ? "bg-red-500"
+                  : summary.score >= 96
+                    ? "bg-emerald-500"
+                    : "bg-amber-500"
+              }`}
+              style={{ width: `${summary.score}%` }}
+            />
+          </div>
+        </div>
+      </Section>
+
+      {sorted.length === 0 ? (
+        <div className="card border-emerald-300 bg-emerald-50">
+          <p className="font-bold text-emerald-800">指摘事項はありません。</p>
+          <p className="text-sm text-emerald-900 mt-1">
+            記載漏れは検出されませんでした。事実の当否、疎明資料との整合、擬律判断は別途確認してください。
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {sorted.map((f) => (
+            <article key={f.id} className={`rounded-xl border p-3 ${severityStyle[f.severity]}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-bold ${severityBadge[f.severity]}`}
+                >
+                  {f.severity}
+                </span>
+                <span className="text-xs font-semibold text-slate-600">{f.section}</span>
+              </div>
+              <p className="mt-1.5 font-semibold text-sm">{f.message}</p>
+              <p className="text-xs text-slate-600 mt-1">根拠: {f.basis}</p>
+              <p className="text-xs text-slate-700 mt-1">対応: {f.hint}</p>
+            </article>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ── 出力 ──────────────────────────────────────────────────────
+
+const outputs = [
+  "報告書（本文）",
+  "別紙",
+  "本文＋別紙",
+  "逮捕状請求書添付用（簡略）",
+  "捜索差押許可状請求書 記載事項",
+] as const;
+
+function OutputScreen({ r, notify }: { r: Report; notify: (m: string) => void }) {
+  const [kind, setKind] = useState<(typeof outputs)[number]>("報告書（本文）");
+  const text = useMemo(() => {
+    switch (kind) {
+      case "報告書（本文）":
+        return composeReport(r);
+      case "別紙":
+        return composeAttachmentText(r);
+      case "本文＋別紙":
+        return composeAll(r);
+      case "逮捕状請求書添付用（簡略）":
+        return composeArrestBrief(r);
+      case "捜索差押許可状請求書 記載事項":
+        return composeWarrantSheet(r);
+    }
+  }, [r, kind]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("コピーしました。貼り付け先の書式を確認してください。");
+    } catch {
+      notify("コピーできませんでした。テキストを選択して手動でコピーしてください。");
+    }
+  };
+
+  return (
+    <>
+      <div className="no-print space-y-3">
+        <Section
+          title="出力"
+          note="生成された文面は起案の下書きです。決裁前に事実関係・法的評価・書式を必ず確認してください。"
+        >
+          <div className="flex flex-wrap gap-1.5">
+            {outputs.map((o) => (
+              <button
+                key={o}
+                onClick={() => setKind(o)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold border ${
+                  kind === o
+                    ? "bg-blue-800 text-white border-blue-800"
+                    : "bg-white text-slate-700 border-slate-300"
+                }`}
+              >
+                {o}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <button className="btn bg-green-700 text-white text-sm" onClick={copy}>
+              クリップボードにコピー
+            </button>
+            <button className="btn bg-slate-700 text-white text-sm" onClick={() => window.print()}>
+              印刷 / PDF保存
+            </button>
+          </div>
+        </Section>
+      </div>
+
+      <div className="print-area">
+        <pre className="doc">{text}</pre>
+      </div>
+    </>
+  );
+}
+
+// ── 保存・消去 ────────────────────────────────────────────────
+
+function StorageScreen({
+  r,
+  setR,
+  persist,
+  setPersist,
+  notify,
+}: {
+  r: Report;
+  setR: (r: Report) => void;
+  persist: boolean;
+  setPersist: (v: boolean) => void;
+  notify: (m: string) => void;
+}) {
+  const [json, setJson] = useState("");
+
+  const changePersist = (v: boolean) => {
+    setPersist(v);
+    try {
+      localStorage.setItem(PERSIST_KEY, v ? "1" : "0");
+      if (!v) localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* 保存領域が使えない環境では設定を保持しない。 */
+    }
+    notify(v ? "この端末に保存します。" : "保存を停止し、保存済みの下書きを削除しました。");
+  };
+
+  const wipe = () => {
+    if (!confirm("入力内容と保存済みの下書きをすべて消去します。よろしいですか。")) return;
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      /* 削除できなくても画面上の入力は初期化する。 */
+    }
+    setR(blankReport(todayIso()));
+    setJson("");
+    notify("消去しました。");
+  };
+
+  return (
+    <>
+      <Section
+        title="保存の設定"
+        note="既定では保存しません。共用端末では「保存しない」のまま使用してください。"
+      >
+        <Toggle
+          label="この端末（ブラウザ）に下書きを保存する"
+          hint="保存先はブラウザのlocalStorageのみで、外部へは送信しません。共用端末での保存は避けてください。"
+          checked={persist}
+          onChange={changePersist}
+        />
+        <p className="text-sm text-slate-600">
+          現在の状態: <b>{persist ? "保存する" : "保存しない（画面を閉じると消えます）"}</b>
+        </p>
+      </Section>
+
+      <Section
+        title="消去"
+        note="作業終了後、必ず消去してください。ブラウザのサイトデータ削除からも消去できます。"
+      >
+        <DangerButton onClick={wipe}>入力内容と保存済み下書きを消去</DangerButton>
+      </Section>
+
+      <Section
+        title="下書きの持ち出し・取り込み"
+        note="JSONにも事件情報が含まれます。取扱いは捜査書類に準じてください。"
+      >
+        <div className="flex flex-wrap gap-2">
+          <button
+            className="btn bg-blue-800 text-white text-sm"
+            onClick={() => setJson(JSON.stringify(r, null, 2))}
+          >
+            現在の内容をJSONで表示
+          </button>
+          <button
+            className="btn bg-green-700 text-white text-sm"
+            onClick={() => {
+              try {
+                const parsed = JSON.parse(json) as Report;
+                if (parsed?.version !== 1) throw new Error("version");
+                setR({ ...blankReport(todayIso()), ...parsed });
+                notify("取り込みました。");
+              } catch {
+                notify("JSONを読み取れませんでした。内容を確認してください。");
+              }
+            }}
+          >
+            JSONを取り込む
+          </button>
+        </div>
+        <textarea
+          className="input h-64 font-mono text-xs"
+          value={json}
+          onChange={(e) => setJson(e.target.value)}
+          placeholder="ここにJSONを貼り付けて「JSONを取り込む」を押します。"
+        />
+      </Section>
+    </>
+  );
+}
