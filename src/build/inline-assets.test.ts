@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inlineHtml, remainingExternalRefs } from "./inline-assets";
+import { hoistHead, inlineHtml, remainingExternalRefs } from "./inline-assets";
 
 // Viteの実際の出力に近い形。参照は絶対パスで書かれる。
 const built = `<script type="module" crossorigin src="/assets/warrant-abc.js"></script>
@@ -81,5 +81,35 @@ describe("巻き込み防止", () => {
   it("インラインscript（srcなし）は触らない", () => {
     const html = '<script type="module">already()</script>';
     expect(inlineHtml(html, input)).toBe(html);
+  });
+});
+
+describe("メタ情報の引き上げ", () => {
+  it("title と meta を先頭へ出す", () => {
+    const html =
+      '<style>body{}</style><script type="module">x()</script>' +
+      '<title>報告書</title><meta name="color-scheme" content="light"><div id="root"></div>';
+    const out = hoistHead(html);
+    expect(out.indexOf("<title>")).toBe(0);
+    expect(out.indexOf("<meta")).toBeLessThan(out.indexOf("<style>"));
+    expect(out).toContain('<div id="root"></div>');
+  });
+
+  it("相対順序を保つ", () => {
+    const html = '<meta charset="utf-8"><title>T</title><meta name="a" content="b">';
+    const out = hoistHead(html);
+    // title を先に拾い、次に meta を出現順で拾う。
+    expect(out).toBe('<title>T</title><meta charset="utf-8"><meta name="a" content="b">');
+  });
+
+  it("引き上げる対象が無ければそのまま返す", () => {
+    const html = "<style>body{}</style><div></div>";
+    expect(hoistHead(html)).toBe(html);
+  });
+
+  it("巨大なコードの後ろにある title でも先頭に来る", () => {
+    const big = "<style>" + "a{}".repeat(20000) + "</style>";
+    const out = hoistHead(big + "<title>報告書</title><div></div>");
+    expect(out.indexOf("<title>")).toBeLessThan(8192);
   });
 });

@@ -71,6 +71,30 @@ export const inlineHtml = (html: string, input: InlineInput): string => {
   return out;
 };
 
+/**
+ * <title> と <meta> を文書の先頭へ引き上げる。
+ *
+ * Viteは <head> を持たないHTMLに対して <style> と <script> を先頭へ差し込むため、
+ * 畳み込み後は数十万バイトのコードがメタ情報の前に来てしまう。それでは
+ * ・ブラウザがタブのタイトルを決めるまでにコード全体の解析を待つ
+ * ・先頭の一定量だけを読んでタイトルを拾う配信先がタイトルを見つけられない
+ * という不都合が生じる。相対順序は保ったまま前に出す。
+ */
+export const hoistHead = (html: string): string => {
+  const hoisted: string[] = [];
+  const rest = html
+    .replace(/<title>[\s\S]*?<\/title>/gi, (tag) => {
+      hoisted.push(tag);
+      return "";
+    })
+    .replace(/<meta\b[^>]*>/gi, (tag) => {
+      hoisted.push(tag);
+      return "";
+    });
+  if (hoisted.length === 0) return html;
+  return `${hoisted.join("")}${rest.replace(/^\s+/, "")}`;
+};
+
 /** インライン化した参照先がバンドルに残っていないかを数えるための補助。 */
 export const remainingExternalRefs = (html: string): string[] => {
   const refs: string[] = [];
@@ -100,7 +124,7 @@ export const inlineAssetsPlugin = (): Plugin => ({
     for (const [fileName, item] of Object.entries(bundle)) {
       if (item.type !== "asset" || !fileName.endsWith(".html")) continue;
       const html = typeof item.source === "string" ? item.source : item.source.toString();
-      const inlined = inlineHtml(html, { js, css });
+      const inlined = hoistHead(inlineHtml(html, { js, css }));
       item.source = inlined;
 
       // HTMLに畳み込めた分だけを出力から外す。残った参照は消さない。
