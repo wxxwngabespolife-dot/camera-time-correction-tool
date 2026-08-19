@@ -56,8 +56,18 @@ import {
   Toggle,
 } from "./ui";
 
-const DRAFT_KEY = "warrant-report-draft-v1";
-const PERSIST_KEY = "warrant-report-persist-v1";
+import {
+  browserStore,
+  loadDraft,
+  loadPersist,
+  saveDraft,
+  setPersist as writePersist,
+  storageAvailable,
+  wipe as wipeStore,
+} from "./storage";
+
+// 保存領域はモジュール読み込み時に一度だけ取得する。
+const store = browserStore();
 
 const screens = [
   "事件・処分",
@@ -73,43 +83,17 @@ const screens = [
 ] as const;
 type Screen = (typeof screens)[number];
 
-const loadPersist = () => {
-  try {
-    return localStorage.getItem(PERSIST_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
-const loadDraft = (): Report => {
-  const fresh = blankReport(todayIso());
-  try {
-    if (localStorage.getItem(PERSIST_KEY) !== "1") return fresh;
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return fresh;
-    const parsed = JSON.parse(raw) as Report;
-    return parsed?.version === 1 ? { ...fresh, ...parsed } : fresh;
-  } catch {
-    return fresh;
-  }
-};
-
 export default function App() {
-  const [r, setR] = useState<Report>(loadDraft);
+  const [r, setR] = useState<Report>(() => loadDraft(store, blankReport(todayIso())));
   const [screen, setScreen] = useState<Screen>("事件・処分");
-  const [persist, setPersist] = useState(loadPersist);
+  const [persist, setPersist] = useState(() => loadPersist(store));
   const [toast, setToast] = useState("");
 
   const findings = useMemo(() => review(r), [r]);
   const summary = useMemo(() => summarize(findings), [findings]);
 
   useEffect(() => {
-    if (!persist) return;
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(r));
-    } catch {
-      /* 保存領域が使えない環境では保存を諦め、入力は継続できるようにする。 */
-    }
+    saveDraft(store, persist, r);
   }, [r, persist]);
 
   const notify = (m: string) => {
@@ -1602,28 +1586,28 @@ function StorageScreen({
   notify: (m: string) => void;
 }) {
   const [json, setJson] = useState("");
+  const available = storageAvailable(store);
 
   const changePersist = (v: boolean) => {
     setPersist(v);
-    try {
-      localStorage.setItem(PERSIST_KEY, v ? "1" : "0");
-      if (!v) localStorage.removeItem(DRAFT_KEY);
-    } catch {
-      /* 保存領域が使えない環境では設定を保持しない。 */
-    }
+    writePersist(store, v);
     notify(v ? "この端末に保存します。" : "保存を停止し、保存済みの下書きを削除しました。");
   };
 
   const wipe = () => {
-    if (!confirm("入力内容と保存済みの下書きをすべて消去します。よろしいですか。")) return;
-    try {
-      localStorage.removeItem(DRAFT_KEY);
-    } catch {
-      /* 削除できなくても画面上の入力は初期化する。 */
-    }
+    if (
+      !confirm(
+        "入力内容と保存済みの下書きをすべて消去し、保存を停止します。よろしいですか。",
+      )
+    )
+      return;
+    // 保存設定を残したまま画面だけ白紙にすると、自動保存が空の下書きを書き戻す。
+    // 消去は保存設定ごと落とす。
+    setPersist(false);
+    wipeStore(store);
     setR(blankReport(todayIso()));
     setJson("");
-    notify("消去しました。");
+    notify("消去し、保存を停止しました。");
   };
 
   return (
@@ -1632,6 +1616,11 @@ function StorageScreen({
         title="保存の設定"
         note="既定では保存しません。共用端末では「保存しない」のまま使用してください。"
       >
+        {!available && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+            このブラウザでは保存領域が使えません。入力は続けられますが、画面を閉じると消えます。
+          </p>
+        )}
         <Toggle
           label="この端末（ブラウザ）に下書きを保存する"
           hint="保存先はブラウザのlocalStorageのみで、外部へは送信しません。共用端末での保存は避けてください。"
@@ -1645,7 +1634,7 @@ function StorageScreen({
 
       <Section
         title="消去"
-        note="作業終了後、必ず消去してください。ブラウザのサイトデータ削除からも消去できます。"
+        note="作業終了後、必ず消去してください。消去すると保存設定も「保存しない」に戻ります。ブラウザのサイトデータ削除からも消去できます。"
       >
         <DangerButton onClick={wipe}>入力内容と保存済み下書きを消去</DangerButton>
       </Section>

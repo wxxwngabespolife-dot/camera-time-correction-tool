@@ -1,23 +1,44 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { inlineAssetsPlugin } from "./src/build/inline-assets";
 
 // 2つの独立したツールを同じリポジトリで扱う。
 // 進捗ボードは捜査情報を入力しない前提、報告書作成支援は捜査情報を扱う前提であり、
 // 保存領域と注意喚起を混在させないためエントリを分けている。
-export default defineConfig({
-  plugins: [react()],
-  build: {
-    rollupOptions: {
-      // 相対パスはViteのrootを基準に解決される。
-      input: {
-        main: "index.html",
-        warrant: "warrant.html",
-      },
+//
+// mode=single では報告書作成支援だけを1つのHTMLに畳み込んで dist-single/ に出す。
+// Node.jsを導入できない端末へ配って、ダブルクリックで起動させるための成果物。
+export default defineConfig(({ mode }) => {
+  const single = mode === "single";
+
+  return {
+    // 単一ファイルでは相対参照にしておく（畳み込めない参照が残った場合の保険）。
+    base: single ? "./" : "/",
+    // 単一ファイルでは public/ の同梱物も出さない。成果物を warrant.html 1つに限る。
+    publicDir: single ? false : "public",
+    plugins: [react(), ...(single ? [inlineAssetsPlugin()] : [])],
+    build: single
+      ? {
+          outDir: "dist-single",
+          // 1つのHTMLに畳み込むため、チャンクを分割させない。
+          assetsInlineLimit: Number.MAX_SAFE_INTEGER,
+          cssCodeSplit: false,
+          // エントリが1つなので分割は起きない。畳み込みはプラグインが行う。
+          rollupOptions: { input: "warrant.html" },
+        }
+      : {
+          rollupOptions: {
+            // 相対パスはViteのrootを基準に解決される。
+            input: {
+              main: "index.html",
+              warrant: "warrant.html",
+            },
+          },
+        },
+    test: {
+      environment: "node",
+      globals: true,
+      setupFiles: "./src/test/setup.ts",
     },
-  },
-  test: {
-    environment: "node",
-    globals: true,
-    setupFiles: "./src/test/setup.ts",
-  },
+  };
 });

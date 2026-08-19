@@ -1,8 +1,6 @@
 node_modules
 dist
+dist-single
 *.tsbuildinfo
-# tsc -b がプロジェクト参照の副産物として出力するもの
-vite.config.js
-vite.config.d.ts
 .env*
 .DS_Store
