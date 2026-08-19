@@ -7,8 +7,11 @@
 // このエンジンは疎明の十分性を判定するものではない。記載の欠落を検出するに留まり、
 // 指摘が無いことは令状が発付されることを意味しない。最終判断は常に捜査主任官と決裁権者が行う。
 
-import { ageAt } from "./wareki";
+import { ageAt, formatWarekiDate } from "./wareki";
 import type { Report, Suspect } from "./domain";
+import { allowsEmergencyArrest, crimeByKey, isMinorOffence } from "./crimes";
+import { prescriptionStatus } from "./prescription";
+import { missingElements } from "./facts";
 
 export type Severity = "必須" | "要確認" | "参考";
 
@@ -82,6 +85,111 @@ export const review = (r: Report): Finding[] => {
       "刑訴法第200条第1項、刑訴規則第142条第1項第5号",
       "「刑法第249条第1項」のように条項まで記載します。共犯なら第60条も併記します。",
     );
+
+  // ── 罪名データベースに基づく判定 ────────────────────────────
+  const crime = crimeByKey(r.crimeKey);
+  if (crime) {
+    // 公訴時効。起算日は犯罪行為が終つた時（刑訴法第253条第1項）＝犯罪日時の終期。
+    const startDate = r.crimeTo.date || r.crimeFrom.date;
+    const victim = r.people.find((p) => p.role === "被害者" && p.birthDate);
+    const st = startDate
+      ? prescriptionStatus(crime, startDate, r.docDate, { victimBirthDate: victim?.birthDate })
+      : null;
+
+    if (st && st.expiryDate) {
+      const label = `${formatWarekiDate(st.expiryDate)}（${st.prescription.basis}）`;
+      if (st.expired)
+        push(
+          "prescription-expired",
+          "必須",
+          "公訴時効",
+          `公訴時効が完成している可能性があります。満了日 ${label}。`,
+          "刑訴法第250条、第253条第1項",
+          "停止事由（刑訴法第254条、第255条）の有無を確認してください。犯人が国外にいた期間等があれば進行が停止しています。起算点の認定も併せて確認を要します。",
+        );
+      else if (st.remainingDays !== null && st.remainingDays <= 180)
+        push(
+          "prescription-near",
+          "要確認",
+          "公訴時効",
+          `公訴時効の満了まで残り${st.remainingDays}日です。満了日 ${label}。`,
+          "刑訴法第250条、第253条第1項",
+          "送致・公訴提起までの日程を逆算してください。共犯がいるときは最終の行為が終つた時から起算します（同条第2項）。",
+        );
+    }
+
+    // 緊急逮捕の可否（刑訴法第210条第1項）。
+    if (m.arrest && !allowsEmergencyArrest(crime.severity))
+      push(
+        "no-emergency-arrest",
+        "参考",
+        "求める処分",
+        `${crime.name}（${crime.penaltyText}）は緊急逮捕ができない罪です。`,
+        "刑訴法第210条第1項（死刑又は無期若しくは長期3年以上の拘禁刑に当たる罪）",
+        "通常逮捕又は現行犯逮捕によることになります。本報告書は通常逮捕の請求を前提に作成してください。",
+      );
+
+    // 逮捕状発付の制限（刑訴法第199条第1項但書）。
+    if (m.arrest && isMinorOffence(crime.severity)) {
+      const anyGround = r.suspects.some(
+        (s) => s.escapeFactors.includes("住居不定") || empty(s.jukyo),
+      );
+      push(
+        "minor-offence-arrest",
+        "要確認",
+        "逮捕の必要性",
+        `${crime.name}（${crime.penaltyText}）は、住居不定又は正当な理由なく出頭に応じないおそれがある場合に限り逮捕状を発することができる罪です。`,
+        "刑訴法第199条第1項但書",
+        anyGround
+          ? "住居不定である旨を逮捕の必要性の記載に明示してください。"
+          : "住居が不定であること、又は出頭要請に応じないおそれがあることを具体的に疎明してください。いずれも示せない場合、逮捕状は発付されません。",
+      );
+    }
+
+    // 親告罪。
+    if (crime.shinkoku && !r.kokuso)
+      push(
+        "shinkoku",
+        "必須",
+        "事件の表示",
+        `${crime.name}は親告罪ですが、告訴の受理が記録されていません。`,
+        crime.shinkoku,
+        "告訴を受理した上で、疎明資料に告訴状又は告訴調書を加えてください。告訴期間（刑訴法第235条）にも留意します。",
+      );
+
+    // 構成要件要素の欠落。
+    const missing = missingElements(crime, r.factSlots);
+    if (missing.length > 0)
+      push(
+        "fact-elements",
+        "必須",
+        "被疑事実の要旨",
+        `構成要件要素が${missing.length}件未入力です（${missing.map((x) => x.label).join("、")}）。`,
+        `${crime.article}の構成要件、刑訴規則第142条第1項第2号`,
+        "「被疑事実」画面で各要素を入力してください。要素が欠けた被疑事実は構成要件該当性を示せません。",
+      );
+
+    // 罪名データベースと自由入力の食い違い。
+    if (!empty(r.penalCode) && !empty(crime.article) && !r.penalCode.includes(crime.article.slice(0, 5)))
+      push(
+        "penal-code-mismatch",
+        "参考",
+        "事件の表示",
+        `罰条の入力（${r.penalCode}）が、選択した罪名の罰条（${crime.article}）と異なります。`,
+        "刑訴規則第142条第1項第5号",
+        "共犯や未遂で条文を加えている場合は問題ありません。意図した記載か確認してください。",
+      );
+
+    if (r.attempt && !empty(r.penalCode) && !r.penalCode.includes("43"))
+      push(
+        "attempt-article",
+        "要確認",
+        "事件の表示",
+        "未遂として構成していますが、罰条に未遂の処罰規定が示されていません。",
+        "刑法第43条、第44条（未遂罪は各本条で定める場合に限り罰する）",
+        "各則の未遂処罰規定（例: 刑法第250条）を罰条に併記してください。未遂処罰規定のない罪は未遂を処罰できません。",
+      );
+  }
 
   // ── 被疑者の人定 ────────────────────────────────────────────
   const named = r.suspects.filter((s) => trim(s.name));

@@ -311,3 +311,98 @@ describe("審査エンジン: 文例の差込み残り", () => {
     expect(review(base()).map((x) => x.id)).not.toContain("placeholder");
   });
 });
+
+describe("審査エンジン: 罪名データベース連動", () => {
+  // 罪名を選ぶと、公訴時効・緊急逮捕可否・親告罪・構成要件が審査対象になる。
+  const withCrime = (key: string) => {
+    const r = base();
+    r.crimeKey = key;
+    return r;
+  };
+
+  it("公訴時効が完成していれば必須指摘する", () => {
+    const r = withCrime("assault"); // 時効3年
+    r.crimeFrom = { date: "2020-01-01", time: "" };
+    r.crimeTo = { date: "", time: "" };
+    r.docDate = "2026-02-02";
+    r.factSlots = { 暴行の態様: "肩をぶつける" };
+    const f = review(r).find((x) => x.id === "prescription-expired");
+    expect(f?.severity).toBe("必須");
+    expect(f?.message).toContain("令和4年12月31日");
+  });
+
+  it("満了が近ければ残日数を示して要確認とする", () => {
+    const r = withCrime("assault");
+    r.crimeFrom = { date: "2023-03-01", time: "" };
+    r.docDate = "2026-01-01"; // 満了は2026-02-28、残58日
+    r.factSlots = { 暴行の態様: "肩をぶつける" };
+    const f = review(r).find((x) => x.id === "prescription-near");
+    expect(f?.severity).toBe("要確認");
+    expect(f?.message).toContain("残り58日");
+  });
+
+  it("余裕があれば時効の指摘をしない", () => {
+    const r = withCrime("extortion"); // 時効7年
+    r.crimeFrom = { date: "2025-01-01", time: "" };
+    r.docDate = "2026-02-02";
+    r.factSlots = { 脅迫文言: "「金を出せ」", 財物: "現金40万円" };
+    const got = ids(r);
+    expect(got).not.toContain("prescription-expired");
+    expect(got).not.toContain("prescription-near");
+  });
+
+  it("時効の適用がない罪では指摘しない", () => {
+    const r = withCrime("murder");
+    r.crimeFrom = { date: "1985-01-01", time: "" };
+    r.docDate = "2026-02-02";
+    const got = ids(r);
+    expect(got).not.toContain("prescription-expired");
+    expect(got).not.toContain("prescription-near");
+  });
+
+  it("緊急逮捕ができない罪であることを知らせる", () => {
+    const r = withCrime("assault"); // 長期2年
+    r.factSlots = { 暴行の態様: "肩をぶつける" };
+    const f = review(r).find((x) => x.id === "no-emergency-arrest");
+    expect(f?.basis).toContain("第210条");
+
+    const r2 = withCrime("extortion"); // 長期10年
+    r2.factSlots = { 脅迫文言: "「金を出せ」", 財物: "現金40万円" };
+    expect(ids(r2)).not.toContain("no-emergency-arrest");
+  });
+
+  it("親告罪で告訴が無ければ必須指摘する", () => {
+    const r = withCrime("damage");
+    r.factSlots = { 損壊した物: "自動車1台", 損壊の態様: "足で蹴る" };
+    const f = review(r).find((x) => x.id === "shinkoku");
+    expect(f?.severity).toBe("必須");
+    r.kokuso = true;
+    expect(ids(r)).not.toContain("shinkoku");
+  });
+
+  it("構成要件要素の欠落を必須指摘する", () => {
+    const r = withCrime("injury");
+    r.factSlots = { 暴行の態様: "顔面を殴打する" };
+    const f = review(r).find((x) => x.id === "fact-elements");
+    expect(f?.severity).toBe("必須");
+    expect(f?.message).toContain("加療期間");
+    expect(f?.message).toContain("傷害の内容");
+  });
+
+  it("未遂なのに未遂処罰規定が罰条に無ければ指摘する", () => {
+    const r = withCrime("extortion");
+    r.attempt = true;
+    r.penalCode = "刑法第249条第1項";
+    r.factSlots = { 脅迫文言: "「金を出せ」", 財物: "現金200万円" };
+    expect(ids(r)).toContain("attempt-article");
+    r.penalCode = "刑法第249条第1項、第250条、第43条";
+    expect(ids(r)).not.toContain("attempt-article");
+  });
+
+  it("罪名を選ばなければ罪名データベース由来の審査は行わない", () => {
+    const got = ids(base());
+    ["prescription-expired", "shinkoku", "fact-elements", "no-emergency-arrest"].forEach((id) =>
+      expect(got).not.toContain(id),
+    );
+  });
+});

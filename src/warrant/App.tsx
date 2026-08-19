@@ -31,7 +31,17 @@ import {
   composeWarrantSheet,
 } from "./compose";
 import { review, summarize, type Finding, type Severity } from "./review";
-import { formatCrimePeriod, todayIso } from "./wareki";
+import {
+  allowsEmergencyArrest,
+  crimeByKey,
+  crimes,
+  isMinorOffence,
+  PENALTY_REFERENCE_DATE,
+  severityLabel,
+} from "./crimes";
+import { prescriptionStatus } from "./prescription";
+import { composeFact } from "./facts";
+import { formatCrimePeriod, formatWarekiDate, todayIso } from "./wareki";
 import {
   CheckGroup,
   DangerButton,
@@ -51,6 +61,7 @@ const PERSIST_KEY = "warrant-report-persist-v1";
 
 const screens = [
   "事件・処分",
+  "被疑事実",
   "被疑者",
   "関係者",
   "捜査の経過",
@@ -108,7 +119,7 @@ export default function App() {
 
   const set = <K extends keyof Report>(k: K, v: Report[K]) => setR((p) => ({ ...p, [k]: v }));
 
-  const props = { r, set, notify };
+  const props = { r, set, setR, notify };
 
   return (
     <div className="min-h-screen">
@@ -147,6 +158,7 @@ export default function App() {
 
       <main className="p-3 max-w-6xl mx-auto space-y-4">
         {screen === "事件・処分" && <CaseScreen {...props} />}
+        {screen === "被疑事実" && <FactScreen {...props} />}
         {screen === "被疑者" && <SuspectsScreen {...props} />}
         {screen === "関係者" && <PeopleScreen {...props} />}
         {screen === "捜査の経過" && <ProgressScreen {...props} />}
@@ -177,6 +189,7 @@ export default function App() {
 type ScreenProps = {
   r: Report;
   set: <K extends keyof Report>(k: K, v: Report[K]) => void;
+  setR: (updater: (prev: Report) => Report) => void;
   notify: (m: string) => void;
 };
 
@@ -192,7 +205,7 @@ function ScoreBadge({ score, required }: { score: number; required: number }) {
 
 // ── 事件・処分 ────────────────────────────────────────────────
 
-function CaseScreen({ r, set }: ScreenProps) {
+function CaseScreen({ r, set, setR }: ScreenProps) {
   const period = formatCrimePeriod(r.crimeFrom, r.crimeTo, r.crimeApprox);
   return (
     <>
@@ -256,7 +269,42 @@ function CaseScreen({ r, set }: ScreenProps) {
         </div>
       </Section>
 
-      <Section title="事件の表示" basis="刑訴法第200条第1項、刑訴規則第142条第1項第5号">
+      <Section
+        title="事件の表示"
+        basis="刑訴法第200条第1項、刑訴規則第142条第1項第5号"
+        note={`罪名を選ぶと罰条が入り、公訴時効・緊急逮捕の可否・構成要件要素の審査が有効になります。法定刑は${PENALTY_REFERENCE_DATE}の収録です。必ず六法で確認してください。`}
+      >
+        <Field label="罪名を選ぶ" hint="一覧にないときは「手入力」を選び、下の欄に直接記載します。">
+          <select
+            className="input"
+            value={r.crimeKey}
+            onChange={(e) => {
+              const key = e.target.value;
+              const c = crimeByKey(key);
+              setR((p) => ({
+                ...p,
+                crimeKey: key,
+                // 自動入力は初期値。既に手を入れている欄は上書きしない。
+                crimeName: c && (!p.crimeName || crimeByKey(p.crimeKey)?.name === p.crimeName)
+                  ? c.name
+                  : p.crimeName,
+                penalCode:
+                  c && (!p.penalCode || crimeByKey(p.crimeKey)?.article === p.penalCode)
+                    ? c.article
+                    : p.penalCode,
+                factSlots: key === p.crimeKey ? p.factSlots : {},
+              }));
+            }}
+          >
+            <option value="">手入力（罪名データベースを使わない）</option>
+            {crimes.map((c) => (
+              <option key={c.key} value={c.key}>
+                {c.name}（{c.article}）
+              </option>
+            ))}
+          </select>
+        </Field>
+
         <div className="grid sm:grid-cols-2 gap-3">
           <Text
             label="罪名"
@@ -269,9 +317,26 @@ function CaseScreen({ r, set }: ScreenProps) {
             value={r.penalCode}
             onChange={(v) => set("penalCode", v)}
             placeholder="刑法第249条第1項、同法第60条"
-            hint="共犯なら刑法第60条を併記"
+            hint="共犯なら刑法第60条、未遂なら未遂処罰規定を併記"
           />
         </div>
+
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <Toggle
+            label="未遂として構成する"
+            hint="被疑事実の結語が「その目的を遂げなかった」に変わります。"
+            checked={r.attempt}
+            onChange={(v) => set("attempt", v)}
+          />
+          <Toggle
+            label="告訴を受理済み"
+            hint="親告罪で審査対象になります。"
+            checked={r.kokuso}
+            onChange={(v) => set("kokuso", v)}
+          />
+        </div>
+
+        <CrimeInfoPanel r={r} />
       </Section>
 
       <Section
@@ -341,6 +406,183 @@ function CaseScreen({ r, set }: ScreenProps) {
           onChange={(v) => set("crimePlace", v)}
           hint="所在地と名称を裏付け捜査結果に基づいて特定します。"
           placeholder={"○○県○○市○○町二丁目42番地\n株式会社○○　○○店"}
+        />
+      </Section>
+    </>
+  );
+}
+
+/** 選択した罪名の法定刑・公訴時効・逮捕上の制約をまとめて示す。 */
+function CrimeInfoPanel({ r }: { r: Report }) {
+  const crime = crimeByKey(r.crimeKey);
+  if (!crime) return null;
+
+  const startDate = r.crimeTo.date || r.crimeFrom.date;
+  const victim = r.people.find((p) => p.role === "被害者" && p.birthDate);
+  const st = startDate
+    ? prescriptionStatus(crime, startDate, r.docDate, { victimBirthDate: victim?.birthDate })
+    : null;
+
+  const tone = !st
+    ? "border-slate-200 bg-slate-50"
+    : st.expiryDate === null
+      ? "border-slate-300 bg-slate-50"
+      : st.expired
+        ? "border-red-400 bg-red-50"
+        : (st.remainingDays ?? 0) <= 180
+          ? "border-amber-400 bg-amber-50"
+          : "border-emerald-300 bg-emerald-50";
+
+  return (
+    <div className={`rounded-xl border p-3 space-y-2 ${tone}`}>
+      <p className="text-sm">
+        <b>法定刑</b>　{crime.penaltyText}
+        <span className="text-slate-500">（{severityLabel(crime.severity)}）</span>
+      </p>
+
+      <p className="text-sm">
+        <b>公訴時効</b>
+        {!st ? (
+          <span className="text-slate-600">犯罪日時を入力すると算出します。</span>
+        ) : st.expiryDate === null ? (
+          <>公訴時効の適用なし（{st.prescription.basis}）</>
+        ) : (
+          <>
+            {st.prescription.years}年 ／ 満了 <b>{formatWarekiDate(st.expiryDate)}</b>{" "}
+            {st.expired ? (
+              <span className="font-bold text-red-700">
+                （{Math.abs(st.remainingDays ?? 0)}日超過）
+              </span>
+            ) : (
+              <span className={(st.remainingDays ?? 0) <= 180 ? "font-bold text-amber-800" : ""}>
+                （残り{st.remainingDays}日）
+              </span>
+            )}
+          </>
+        )}
+      </p>
+      {st?.expiryDate && (
+        <p className="text-xs text-slate-600">
+          {st.prescription.basis}
+          {st.prescription.extensions.map((e) => `／＋${e.years}年 ${e.reason}`).join("")}
+        </p>
+      )}
+      {st?.expiryDate && (
+        <p className="text-xs text-slate-600">
+          起算日は犯罪行為が終つた日（{formatWarekiDate(st.startDate)}、刑訴法第253条第1項）とし、
+          初日を算入しています（同法第55条第1項但書）。停止事由（同法第254条、第255条）は考慮していません。
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        <span
+          className={`badge ${allowsEmergencyArrest(crime.severity) ? "bg-slate-200" : "bg-amber-200"}`}
+        >
+          緊急逮捕 {allowsEmergencyArrest(crime.severity) ? "可" : "不可"}
+        </span>
+        {isMinorOffence(crime.severity) && (
+          <span className="badge bg-amber-200">刑訴法第199条第1項但書の対象</span>
+        )}
+        {crime.shinkoku && <span className="badge bg-amber-200">親告罪</span>}
+        {crime.fatal && <span className="badge bg-slate-200">人を死亡させた罪</span>}
+      </div>
+
+      {crime.note && <p className="text-xs text-slate-700">{crime.note}</p>}
+    </div>
+  );
+}
+
+// ── 被疑事実 ──────────────────────────────────────────────────
+
+function FactScreen({ r, set, setR, notify }: ScreenProps) {
+  const crime = crimeByKey(r.crimeKey);
+
+  if (!crime)
+    return (
+      <Section
+        title="被疑事実の要旨"
+        basis="刑訴規則第142条第1項第2号"
+        note="「事件・処分」画面で罪名を選ぶと、構成要件要素に沿った組み立てができます。手入力のままでも下の欄に直接記載できます。"
+      >
+        <LongText
+          label="被疑事実の要旨（別紙1になります）"
+          rows={6}
+          value={r.hijitsu}
+          onChange={(v) => set("hijitsu", v)}
+          hint="日時・場所・行為・結果・故意を構成要件に対応させて記載します。"
+        />
+      </Section>
+    );
+
+  const composed = composeFact(crime, r, r.factSlots, { attempt: r.attempt });
+
+  return (
+    <>
+      <Section
+        title={`被疑事実の要旨 － ${crime.name}`}
+        basis={`${crime.article}の構成要件、刑訴規則第142条第1項第2号`}
+        note="構成要件要素を埋めると定型文に差し込まれます。日時・場所・被害者・共謀は他の画面の入力から自動で入ります。"
+      >
+        <div className="space-y-3">
+          {crime.elements.map((e) => (
+            <Text
+              key={e.slot}
+              label={`${e.label}${e.required ? "" : "（任意）"}`}
+              hint={e.hint}
+              value={r.factSlots[e.slot] ?? ""}
+              onChange={(v) => setR((p) => ({ ...p, factSlots: { ...p.factSlots, [e.slot]: v } }))}
+            />
+          ))}
+        </div>
+
+        {composed.missing.length > 0 && (
+          <p className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-semibold text-red-800">
+            未入力の構成要件要素が{composed.missing.length}件あります（
+            {composed.missing.map((m) => m.label).join("、")}）。
+          </p>
+        )}
+      </Section>
+
+      <Section
+        title="組み立て結果"
+        note="そのまま提出せず、事案の具体的事実に合わせて加除してください。罪数と共犯の処理は起案者が判断します。"
+      >
+        <pre className="doc rounded-lg bg-slate-100 p-3 text-sm">{composed.text}</pre>
+        <div className="flex flex-wrap gap-2">
+          <button
+            className="btn bg-blue-800 text-white text-sm"
+            onClick={() => {
+              set("hijitsu", composed.text);
+              notify("被疑事実の要旨に反映しました。内容を確認してください。");
+            }}
+          >
+            被疑事実の要旨に反映
+          </button>
+          <button
+            className="btn bg-white border text-sm"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(composed.text);
+                notify("コピーしました。");
+              } catch {
+                notify("コピーできませんでした。テキストを選択してコピーしてください。");
+              }
+            }}
+          >
+            コピー
+          </button>
+        </div>
+      </Section>
+
+      <Section
+        title="被疑事実の要旨（別紙1に出力される内容）"
+        note="上の「反映」で書き換えられます。反映後の手直しはこの欄で行ってください。"
+      >
+        <LongText
+          label="被疑事実の要旨"
+          rows={6}
+          value={r.hijitsu}
+          onChange={(v) => set("hijitsu", v)}
         />
       </Section>
     </>
@@ -740,13 +982,9 @@ function ProgressScreen({ r, set }: ScreenProps) {
           onChange={(v) => set("tekiyou", v)}
           hint="罪数処理や既遂・未遂の擬律に説明を要する場合に記載します。"
         />
-        <LongText
-          label="被疑事実の要旨（別紙1になります）"
-          rows={5}
-          value={r.hijitsu}
-          onChange={(v) => set("hijitsu", v)}
-          hint="日時・場所・行為・結果・故意を構成要件に対応させて記載します。"
-        />
+        <p className="safe-note">
+          被疑事実の要旨は「被疑事実」画面で組み立てます。
+        </p>
       </Section>
     </>
   );
@@ -951,7 +1189,10 @@ function NeedScreen({ r, set }: ScreenProps) {
 // ── 場所・目的物 ──────────────────────────────────────────────
 
 function PlacesScreen({ r, set }: ScreenProps) {
-  const [cat, setCat] = useState<string>("共通");
+  // 罪名を選んでいれば、その罪種のカタログを初期表示する。
+  const [cat, setCat] = useState<string>(
+    () => crimeByKey(r.crimeKey)?.seizureCategory ?? "共通",
+  );
   const patch = (id: string, p: Partial<SearchPlace>) =>
     set(
       "places",

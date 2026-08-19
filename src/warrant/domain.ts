@@ -181,8 +181,16 @@ export type Report = {
   classification: string; // 「捜査関係専用」等の取扱区分
   title: string; // 標題
   // 事件
+  /** 罪名データベースのキー。手入力の場合は空。 */
+  crimeKey: string;
   crimeName: string; // 罪名（例: 恐喝）
   penalCode: string; // 罰条
+  /** 未遂。被疑事実の結語と罰条（刑法第43条）に影響する。 */
+  attempt: boolean;
+  /** 告訴の受理。親告罪で審査対象となる。 */
+  kokuso: boolean;
+  /** 構成要件要素の入力値。キーは crimes.ts の Element.slot。 */
+  factSlots: Record<string, string>;
   suspects: Suspect[];
   people: Person[];
   crimeFrom: DateTimeInput;
@@ -461,8 +469,12 @@ export const blankReport = (today: string): Report => ({
   agency: "",
   classification: "捜査関係専用",
   title: "捜査報告書",
+  crimeKey: "",
   crimeName: "",
   penalCode: "",
+  attempt: false,
+  kokuso: false,
+  factSlots: {},
   suspects: [blankSuspect()],
   people: [],
   crimeFrom: { date: "", time: "" },
