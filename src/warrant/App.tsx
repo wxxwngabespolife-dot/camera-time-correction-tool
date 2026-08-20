@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   blankEvidence,
   blankFinding,
@@ -75,6 +75,22 @@ import {
   type CheckLevel,
   type Env,
 } from "./diagnostics";
+import {
+  hostingRequest,
+  installGuide,
+  installState,
+  offlineReadiness,
+  readInstallEnv,
+  type InstallState,
+} from "./platform";
+import {
+  cacheFingerprint,
+  registrable,
+  startServiceWorker,
+  worksOffline,
+  type SwHandle,
+  type SwStatus,
+} from "./sw-client";
 
 // 保存領域はモジュール読み込み時に一度だけ取得する。
 const store = browserStore();
@@ -90,6 +106,7 @@ const screens = [
   "疎明審査",
   "出力",
   "保存・消去",
+  "アプリにする",
   "動作確認",
 ] as const;
 type Screen = (typeof screens)[number];
@@ -99,6 +116,8 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("事件・処分");
   const [persist, setPersist] = useState(() => loadPersist(store));
   const [toast, setToast] = useState("");
+  const [swStatus, setSwStatus] = useState<SwStatus>("対応していない");
+  const sw = useRef<SwHandle | null>(null);
 
   const findings = useMemo(() => review(r), [r]);
   const summary = useMemo(() => summarize(findings), [findings]);
@@ -106,6 +125,12 @@ export default function App() {
   useEffect(() => {
     saveDraft(store, persist, r);
   }, [r, persist]);
+
+  // 圏外でも起動できるようにする準備。配信されているときだけ働き、
+  // 単一ファイルとして開かれているときは何もしない。
+  useEffect(() => {
+    sw.current = startServiceWorker(setSwStatus);
+  }, []);
 
   const notify = (m: string) => {
     setToast(m);
@@ -130,6 +155,25 @@ export default function App() {
           </span>
         </div>
       </header>
+
+      {/* 新しい版が控えたときだけ出す。押されるまで入れ替えないので、
+          入力の途中で画面が作り直されることはない。 */}
+      {swStatus === "更新あり" && (
+        <div className="no-print bg-amber-100 border-b border-amber-300 px-4 py-2">
+          <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+            <span className="font-semibold text-amber-900">新しい版が届いています。</span>
+            <span className="text-amber-800 text-xs">
+              入れ替えると画面が読み直されます。入力中の内容は「保存する」にしていない限り消えます。
+            </span>
+            <button
+              className="btn bg-amber-700 text-white text-xs ml-auto min-h-[44px]"
+              onClick={() => sw.current?.apply()}
+            >
+              いま入れ替える
+            </button>
+          </div>
+        </div>
+      )}
 
       <nav className="no-print px-3 pt-3 max-w-6xl mx-auto grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
         {screens.map((s) => (
@@ -163,7 +207,8 @@ export default function App() {
         {screen === "場所・目的物" && <PlacesScreen {...props} />}
         {screen === "疎明審査" && <ReviewScreen findings={findings} summary={summary} />}
         {screen === "出力" && <OutputScreen r={r} notify={notify} />}
-        {screen === "動作確認" && <DiagnosticsScreen notify={notify} />}
+        {screen === "アプリにする" && <InstallScreen swStatus={swStatus} notify={notify} />}
+        {screen === "動作確認" && <DiagnosticsScreen swStatus={swStatus} notify={notify} />}
         {screen === "保存・消去" && (
           <StorageScreen
             r={r}
@@ -1520,6 +1565,7 @@ const outputs = [
 
 function OutputScreen({ r, notify }: { r: Report; notify: (m: string) => void }) {
   const [kind, setKind] = useState<(typeof outputs)[number]>("報告書（本文）");
+  const standalone = useMemo(() => readInstallEnv().standalone, []);
   const text = useMemo(() => {
     switch (kind) {
       case "報告書（本文）":
@@ -1574,6 +1620,14 @@ function OutputScreen({ r, notify }: { r: Report; notify: (m: string) => void })
               印刷 / PDF保存
             </button>
           </div>
+          {standalone && (
+            // 全画面表示ではSafariの共有ボタンが無く、iOSの版によっては
+            // 印刷の指示そのものが握りつぶされる。押しても何も起きない、を防ぐ。
+            <p className="safe-note">
+              アプリとして起動しています。iPhoneでは、この状態だと印刷の画面が出ないことがあります。
+              出ないときは、上の「コピー」で本文を写すか、Safariで同じアドレスを開いて印刷してください。
+            </p>
+          )}
         </Section>
       </div>
 
@@ -1703,6 +1757,214 @@ function StorageScreen({
   );
 }
 
+// ── アプリにする ──────────────────────────────────────────────
+// iPhoneのホーム画面にアイコンを置いて、ブラウザではなくアプリとして起動させる。
+// 事件情報は扱わない画面。
+
+const stateTone: Record<InstallState, string> = {
+  アプリとして起動中: "border-emerald-400 bg-emerald-50",
+  ホーム画面に追加できる: "border-blue-400 bg-blue-50",
+  Safariで開き直す: "border-amber-400 bg-amber-50",
+  配信が必要: "border-amber-400 bg-amber-50",
+  iPhone以外: "border-slate-300 bg-white",
+};
+
+/** ブラウザで開いたままと、アプリにした場合の違い。 */
+const installDiff: Array<{ item: string; browser: string; app: string }> = [
+  { item: "開き方", browser: "毎回ブラウザを開いてアドレスを出す", app: "ホーム画面のアイコンを1回押す" },
+  { item: "画面", browser: "アドレス欄とタブの分だけ狭い", app: "全画面。入力欄が広く使える" },
+  { item: "圏外", browser: "配信元へ接続できないと開けない", app: "一度開いていれば圏外でも起動する" },
+  { item: "入力内容", browser: "端末内で処理。外へ出さない", app: "同じ。アプリにしても送信先は増えない" },
+  { item: "保存の分離", browser: "配信元ごとに分かれる", app: "同じ（ブラウザと同じ保存領域を使う）" },
+  { item: "印刷", browser: "Safariの共有ボタンから印刷できる", app: "共有ボタンが無い。Safariで開き直す必要がある" },
+];
+
+function InstallScreen({
+  swStatus,
+  notify,
+}: {
+  swStatus: SwStatus;
+  notify: (m: string) => void;
+}) {
+  const env = useMemo(readInstallEnv, []);
+  const state = installState(env);
+  const guide = installGuide(state);
+  const offline = offlineReadiness({
+    protocol: env.protocol,
+    active: worksOffline(swStatus),
+    registrable: registrable(swStatus),
+  });
+
+  // 配布物の指紋。手元のコピーが係内で揃っているかの照合に使う。
+  const [fingerprint, setFingerprint] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    cacheFingerprint().then((f) => {
+      if (alive) setFingerprint(f);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [swStatus]);
+
+  const request = hostingRequest({
+    buildLabel: currentBuildLabel(),
+    fingerprint: fingerprint ?? undefined,
+  });
+  const url = typeof location === "undefined" ? "" : location.href;
+
+  const copy = async (text: string, ok: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(ok);
+    } catch {
+      notify("コピーできませんでした。文字を選択して手動でコピーしてください。");
+    }
+  };
+
+  return (
+    <>
+      <Section
+        title="アプリにする"
+        note="ホーム画面にアイコンを置いて、ブラウザではなくアプリとして開けるようにします。この画面では事件情報を扱いません。"
+      >
+        <div className={`rounded-xl border p-3 ${stateTone[state]}`}>
+          <p className="font-bold">{guide.heading}</p>
+          <ol className="mt-2 space-y-2">
+            {guide.steps.map((s, i) => (
+              <li key={i} className="flex gap-2 text-sm">
+                <span className="shrink-0 rounded-full bg-slate-900 text-white w-6 h-6 grid place-items-center text-xs font-bold">
+                  {i + 1}
+                </span>
+                <span className="leading-relaxed">{s}</span>
+              </li>
+            ))}
+          </ol>
+          {guide.note && <p className="mt-2 text-xs text-slate-700">{guide.note}</p>}
+        </div>
+
+        <div className="rounded-xl border border-slate-200 p-3 text-sm">
+          <p>
+            <span className="font-semibold">圏外での起動：</span>
+            {offline}
+          </p>
+          {fingerprint && (
+            <p className="mt-1 text-xs text-slate-600">
+              配布物の指紋：<code className="font-mono">{fingerprint}</code>
+              <span className="ml-1">（係内で同じ文字列なら、同じ中身のコピーです）</span>
+            </p>
+          )}
+        </div>
+      </Section>
+
+      {(state === "ホーム画面に追加できる" || state === "Safariで開き直す") && (
+        <Section
+          title="このアドレスを開きます"
+          note="Safari以外で開いている場合は、下のアドレスをコピーしてSafariに貼り付けてください。"
+        >
+          <p className="break-all rounded-lg bg-slate-100 p-3 font-mono text-xs">{url}</p>
+          <button
+            className="btn bg-green-700 text-white text-sm min-h-[44px]"
+            onClick={() => copy(url, "アドレスをコピーしました。")}
+          >
+            アドレスをコピー
+          </button>
+        </Section>
+      )}
+
+      <Section title="アプリにすると何が変わるか">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="border border-slate-200 p-2 text-left w-24"> </th>
+                <th className="border border-slate-200 p-2 text-left">ブラウザで開く</th>
+                <th className="border border-slate-200 p-2 text-left">アプリにする</th>
+              </tr>
+            </thead>
+            <tbody>
+              {installDiff.map((d) => (
+                <tr key={d.item}>
+                  <th className="border border-slate-200 p-2 text-left align-top font-semibold bg-slate-50">
+                    {d.item}
+                  </th>
+                  <td className="border border-slate-200 p-2 align-top">{d.browser}</td>
+                  <td className="border border-slate-200 p-2 align-top">{d.app}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="safe-note">
+          アプリにしても、入力した内容の扱いは変わりません。端末内で処理し、外部へ送信しません。
+          共用の端末では、これまでどおり「保存しない」のまま使ってください。
+        </p>
+      </Section>
+
+      <Section
+        title="置き場所がまだ無いとき"
+        note="ホーム画面のアイコンは「どこを開くか」を覚える仕組みです。開く先（アドレス）が要ります。"
+      >
+        <div className="space-y-3 text-sm">
+          <div className="rounded-xl border border-slate-200 p-3">
+            <p className="font-semibold">1. 署内のウェブサーバに置く（この画面が想定している道）</p>
+            <p className="mt-1 text-slate-700">
+              6つのファイルを置くだけで、サーバ側の処理もデータベースも要りません。
+              https:// で配信できれば、圏外でも起動するようになります。
+              下の依頼文をそのまま情報管理担当へ渡せます。
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 p-3">
+            <p className="font-semibold">2. ファイルのまま使う</p>
+            <p className="mt-1 text-slate-700">
+              単一ファイル版（HTML 1つ）を端末に置いて開く方法です。
+              ホーム画面のアイコンは作れませんが、置き場所の用意が要らず、電波が無くても開けます。
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 p-3">
+            <p className="font-semibold">3. 正式なアプリとして配る</p>
+            <p className="mt-1 text-slate-700">
+              App Store か、組織が契約した配布の仕組み（Apple Business Manager と MDM）を通す道です。
+              Mac・Xcode・Apple の開発者登録・組織としての契約が必要で、個人では完結しません。
+              この道を採る場合に必要な材料は、配布元（リポジトリの ios フォルダ）にあります。
+            </p>
+          </div>
+        </div>
+      </Section>
+
+      <Section
+        title="設置を依頼する"
+        note="下の内容をコピーして、情報管理担当へ渡してください。事件情報は含まれません。"
+      >
+        <pre className="doc rounded-lg bg-slate-100 p-3 text-xs">{request}</pre>
+        <button
+          className="btn bg-green-700 text-white text-sm min-h-[44px]"
+          onClick={() => copy(request, "コピーしました。")}
+        >
+          クリップボードにコピー
+        </button>
+      </Section>
+
+      <Section title="確認できていないこと">
+        <ul className="list-disc pl-5 text-sm space-y-1 text-slate-700">
+          <li>
+            iPhoneの実機での「ホーム画面に追加」は確認していません。確認できているのは、
+            追加の条件（Safariであること・配信元があること）を満たしているかどうかまでです。
+          </li>
+          <li>
+            アプリとして起動した状態で印刷が使えるかは、iOSの版によって異なります。
+            使えない場合は、Safariで同じアドレスを開いて印刷してください。
+          </li>
+          <li>
+            私物の端末で捜査情報を扱ってよいかは、所属の定めによります。
+            この画面はその可否を判断しません。
+          </li>
+        </ul>
+      </Section>
+    </>
+  );
+}
+
 // ── 動作確認 ──────────────────────────────────────────────────
 // 配布先の端末はこちらから触れない。「動かない」と言われたときに、
 // 端末自身に状態を答えさせる。事件情報は一切扱わない画面。
@@ -1721,7 +1983,7 @@ const levelBadge: Record<CheckLevel, string> = {
 };
 
 /** 実行環境を測る。測定できない項目は「使えない」側に倒す。 */
-const measureEnv = (): Env => ({
+const measureEnv = (swStatus: SwStatus): Env => ({
   userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
   protocol: typeof location === "undefined" ? "" : location.protocol,
   storage: storageAvailable(store),
@@ -1729,11 +1991,19 @@ const measureEnv = (): Env => ({
   clipboard:
     typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.writeText,
   print: typeof window !== "undefined" && typeof window.print === "function",
+  standalone: readInstallEnv().standalone,
+  serviceWorker: swStatus,
   buildLabel: currentBuildLabel(),
 });
 
-function DiagnosticsScreen({ notify }: { notify: (m: string) => void }) {
-  const env = useMemo(measureEnv, []);
+function DiagnosticsScreen({
+  swStatus,
+  notify,
+}: {
+  swStatus: SwStatus;
+  notify: (m: string) => void;
+}) {
+  const env = useMemo(() => measureEnv(swStatus), [swStatus]);
   const checks = useMemo(() => buildChecks(env), [env]);
   const total = overall(checks);
   const text = useMemo(() => reportText(env, checks), [env, checks]);

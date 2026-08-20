@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
-"""配布物に埋め込むアイコンを生成する。
+"""配布物に埋め込む／同梱するアイコンを生成する。
 
-単一ファイル配布のため、アイコンも外部ファイルにできない。
-PNGをその場で組み立て、data URI として warrant.html に貼り込む。
-
-用途は2つ。
-  ・iPhoneの「ホーム画面に追加」で使われる apple-touch-icon
-  ・PCブラウザのタブに出る favicon
+用途は3つ。
+  ・単一ファイル配布（file://）で使う data URI 版の apple-touch-icon 兼 favicon
+  ・iPhoneの「ホーム画面に追加」で使われる apple-touch-icon（180px）
+  ・アプリとして配信するときのマニフェスト用アイコン（192px・512px）
 
 favicon を持たないと、ブラウザが /favicon.ico を毎回取りに行って404になる。
 情報管理担当に「開発者ツールで通信を確認してほしい」と案内する以上、
 説明のいらない404を残さない。
 
+図柄は地いっぱいの濃紺に、中央へ白い書面を置く。
+角丸や余白を自前で作らないのは、iOSもAndroidも表示側で角を丸めるため。
+こちらで丸めると二重に欠ける。書面は中央53%の範囲に収めてあり、
+マスク可能アイコン（安全領域＝中央80%）としてもそのまま使える。
+
 外部ライブラリを使わずに書いているのは、捜査情報を扱う成果物の
 生成過程に依存を増やさないため。
 
 使い方:
-    python3 scripts/make-icon.py          # data URI を標準出力へ
-    python3 scripts/make-icon.py --png out.png
+    python3 scripts/make-icon.py                    # 180pxの data URI を標準出力へ
+    python3 scripts/make-icon.py --png out.png      # 180pxのPNGを保存
+    python3 scripts/make-icon.py --size 512 --png icon-512.png
 """
 
 import argparse
@@ -25,7 +29,7 @@ import base64
 import struct
 import zlib
 
-SIZE = 180  # apple-touch-icon の推奨サイズ
+BASE = 180  # 図柄の座標系。これを基準に拡大・縮小する。
 SS = 4  # 縁を滑らかにするための拡大率（描いてから縮小する）
 
 NAVY = (0x14, 0x20, 0x3A)  # 地。書類の表紙を思わせる濃紺
@@ -51,11 +55,11 @@ def rounded_rect(x0, y0, x1, y1, r):
     return inside
 
 
-def render():
-    """SS倍で描いてから平均を取り、SIZE四方のRGBバッファを返す。"""
-    big = SIZE * SS
-    # 180基準の座標をSS倍して使う。
-    s = SS
+def render(size: int) -> bytes:
+    """SS倍で描いてから平均を取り、size四方のRGBバッファを返す。"""
+    big = size * SS
+    # BASE基準の座標を、要求サイズとSS倍のぶんだけ引き伸ばす。
+    s = big / BASE
 
     # 書面: 中央にやや縦長の白い矩形。
     doc = rounded_rect(42 * s, 30 * s, 138 * s, 150 * s, 9 * s)
@@ -84,9 +88,9 @@ def render():
 
     # SS×SS の平均を取って縮小する。
     out = bytearray()
-    for y in range(SIZE):
+    for y in range(size):
         out.append(0)  # PNGのフィルタ種別（なし）
-        for x in range(SIZE):
+        for x in range(size):
             r = g = b = 0
             for dy in range(SS):
                 row = row_cache[y * SS + dy]
@@ -109,8 +113,8 @@ def chunk(kind: bytes, data: bytes) -> bytes:
     )
 
 
-def png(raw: bytes) -> bytes:
-    ihdr = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 2, 0, 0, 0)  # 8bit RGB
+def png(raw: bytes, size: int) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)  # 8bit RGB
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", ihdr)
@@ -122,12 +126,14 @@ def png(raw: bytes) -> bytes:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--png", help="PNGとして保存する先")
+    ap.add_argument("--size", type=int, default=BASE, help="一辺の画素数（既定180）")
     args = ap.parse_args()
 
-    data = png(render())
+    data = png(render(args.size), args.size)
     if args.png:
         with open(args.png, "wb") as f:
             f.write(data)
+        return
     b64 = base64.b64encode(data).decode()
     print(f"data:image/png;base64,{b64}")
 

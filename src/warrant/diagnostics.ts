@@ -7,6 +7,9 @@
 // 判定はブラウザが名乗る文字列に基づく。名乗りは偽装も省略もできるため、
 // 断定はせず「判定できない」を用意する。
 
+import { offlineReadiness } from "./platform";
+import { registrable, worksOffline, type SwStatus } from "./sw-client";
+
 /** ビルド時に指定した対応の下限。vite.config.ts の build.target と揃える。 */
 export const MIN_VERSIONS = {
   Edge: 88,
@@ -75,6 +78,10 @@ export type Env = {
   sharedStorage: boolean;
   clipboard: boolean;
   print: boolean;
+  /** ホーム画面のアイコンから、全画面で起動しているか。 */
+  standalone: boolean;
+  /** サービスワーカーの状態。圏外で起動できるかを左右する。 */
+  serviceWorker: SwStatus;
   buildLabel: string;
 };
 
@@ -84,6 +91,11 @@ export const buildChecks = (env: Env): Check[] => {
   const support = judgeSupport(b);
   const versionText = b.version === null ? "版不明" : `版${b.version}`;
   const required = b.name in MIN_VERSIONS ? MIN_VERSIONS[b.name as keyof typeof MIN_VERSIONS] : null;
+  const offline = offlineReadiness({
+    protocol: env.protocol,
+    active: worksOffline(env.serviceWorker),
+    registrable: registrable(env.serviceWorker),
+  });
 
   const checks: Check[] = [
     {
@@ -110,6 +122,24 @@ export const buildChecks = (env: Env): Check[] => {
               ? "サーバ配信（http:）"
               : env.protocol,
       level: "情報",
+    },
+    {
+      label: "起動のしかた",
+      value: env.standalone
+        ? "アプリとして起動（ホーム画面のアイコン）"
+        : "ブラウザの中で起動",
+      level: "情報",
+    },
+    {
+      label: "オフライン",
+      value: offline,
+      level: offline === "オフラインで起動できる" ? "良" : "注意",
+      advice:
+        offline === "起動のたびに接続が必要"
+          ? "圏外での起動に必要な準備が済んでいます。画面を一度読み直すと、次からは電波が無くても開きます。"
+          : offline === "オフライン対応なし"
+            ? "この配り方では、圏外で開けません。圏外でも開きたいときは、単一ファイル版を端末に置いて使うか、https:// で配信された配信版を使ってください。"
+            : undefined,
     },
     {
       label: "保存領域",

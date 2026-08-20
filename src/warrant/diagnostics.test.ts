@@ -83,6 +83,8 @@ const env = (over: Partial<Env> = {}): Env => ({
   sharedStorage: false,
   clipboard: true,
   print: true,
+  standalone: false,
+  serviceWorker: "有効",
   buildLabel: "版 令和8年8月20日",
   ...over,
 });
@@ -106,6 +108,35 @@ describe("診断の一覧", () => {
     const checks = buildChecks(env({ userAgent: UA.ie11 }));
     expect(checks[0].level).toBe("不可");
     expect(checks[0].advice).toContain("Microsoft Edge");
+  });
+
+  it("アプリとして起動しているかを記録する", () => {
+    expect(buildChecks(env()).find((c) => c.label === "起動のしかた")!.value).toContain("ブラウザ");
+    expect(
+      buildChecks(env({ standalone: true })).find((c) => c.label === "起動のしかた")!.value,
+    ).toContain("アプリ");
+  });
+
+  it("サービスワーカーが効く前は、読み直しを促す", () => {
+    const checks = buildChecks(env({ serviceWorker: "次の起動から有効" }));
+    const off = checks.find((c) => c.label === "オフライン")!;
+    expect(off.level).toBe("注意");
+    expect(off.advice).toContain("読み直す");
+  });
+
+  it("http配信では圏外で開けないことを明示する", () => {
+    // 署内サーバをhttpで立てた場合。アイコンは作れるのに圏外で開けない、が起きる。
+    const checks = buildChecks(env({ protocol: "http:", serviceWorker: "登録できない" }));
+    const off = checks.find((c) => c.label === "オフライン")!;
+    expect(off.value).toBe("オフライン対応なし");
+    expect(off.advice).toContain("単一ファイル版");
+  });
+
+  it("ファイルとして開いていれば、圏外でも開ける", () => {
+    const checks = buildChecks(
+      env({ protocol: "file:", sharedStorage: true, serviceWorker: "登録できない" }),
+    );
+    expect(checks.find((c) => c.label === "オフライン")!.level).toBe("良");
   });
 
   it("file:// では保存の分離を注意にする", () => {
