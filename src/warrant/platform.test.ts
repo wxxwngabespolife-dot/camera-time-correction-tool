@@ -68,6 +68,7 @@ const env = (over: Partial<InstallEnv> = {}): InstallEnv => ({
   maxTouchPoints: 5,
   protocol: "https:",
   hostname: "example.local",
+  served: true,
   standalone: false,
   ...over,
 });
@@ -101,6 +102,12 @@ describe("ホーム画面に追加できるか", () => {
         env({ userAgent: UA.windowsEdge, maxTouchPoints: 0, protocol: "file:", hostname: "" }),
       ),
     ).toBe("配信が必要");
+  });
+
+  it("単一ファイル版をサーバに置いただけなら、そう答える", () => {
+    // iOSは追加自体はさせてくれるが、できるのはただの近道で、
+    // 全画面にも圏外対応にもならない。「追加できる」と言い切らない。
+    expect(installState(env({ served: false }))).toBe("配信版ではない");
   });
 
   it("iPhone以外はそう答える", () => {
@@ -160,6 +167,7 @@ describe("手順の文面", () => {
       "ホーム画面に追加できる",
       "Safariで開き直す",
       "配信が必要",
+      "配信版ではない",
       "iPhone以外",
     ] as const;
     states.forEach((s) => {

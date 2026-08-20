@@ -1766,6 +1766,7 @@ const stateTone: Record<InstallState, string> = {
   ホーム画面に追加できる: "border-blue-400 bg-blue-50",
   Safariで開き直す: "border-amber-400 bg-amber-50",
   配信が必要: "border-amber-400 bg-amber-50",
+  配信版ではない: "border-amber-400 bg-amber-50",
   iPhone以外: "border-slate-300 bg-white",
 };
 

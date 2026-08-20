@@ -60,6 +60,8 @@ export type InstallState =
   | "Safariで開き直す"
   /** iPhoneのSafariだが、ファイルとして開いているため配信元がない。 */
   | "配信が必要"
+  /** 配信されてはいるが、アプリ用の配布物ではない（単一ファイル版を置いたもの）。 */
+  | "配信版ではない"
   /** iPhone・iPad以外。 */
   | "iPhone以外";
 
@@ -68,6 +70,8 @@ export type InstallEnv = {
   maxTouchPoints: number;
   protocol: string;
   hostname: string;
+  /** アプリ用の配布物か（マニフェストを伴っているか）。 */
+  served: boolean;
   /** ホーム画面のアイコンから起動しているか。 */
   standalone: boolean;
 };
@@ -79,6 +83,10 @@ export const installState = (env: InstallEnv): InstallState => {
   // アイコンは開く先を持てない。これは端末の種類より前に効く条件で、
   // パソコンで単一ファイル版を開いている人にも同じことが当てはまる。
   if (env.protocol !== "http:" && env.protocol !== "https:") return "配信が必要";
+  // 単一ファイル版をサーバに置いただけの場合。iOSは「ホーム画面に追加」自体は
+  // させてくれるが、できるのはただの近道で、全画面にも圏外対応にもならない。
+  // 追加できると言い切ると、期待した物と違う結果になる。
+  if (!env.served) return "配信版ではない";
   if (!parseIos(env.userAgent, env.maxTouchPoints).ios) return "iPhone以外";
   if (iosBrowser(env.userAgent) !== "Safari") return "Safariで開き直す";
   return "ホーム画面に追加できる";
@@ -143,6 +151,8 @@ export const readInstallEnv = (): InstallEnv => ({
   maxTouchPoints: typeof navigator === "undefined" ? 0 : (navigator.maxTouchPoints ?? 0),
   protocol: typeof location === "undefined" ? "" : location.protocol,
   hostname: typeof location === "undefined" ? "" : location.hostname,
+  // 配信版だけがマニフェストを伴う（src/build/pwa-assets.ts が足す）。
+  served: typeof document !== "undefined" && !!document.querySelector('link[rel="manifest"]'),
   standalone: detectStandalone(),
 });
 
@@ -231,6 +241,16 @@ export const installGuide = (state: InstallState): Guide => {
           "置き場所は情報管理担当に相談してください。この画面の下にある確認事項をそのまま渡せます。",
         ],
         note: "ファイルのまま使い続けることもできます。その場合はアイコンこそできませんが、電波が届かなくても開けます。",
+      };
+    case "配信版ではない":
+      return {
+        heading: "このコピーはアプリ用の配布物ではありません",
+        steps: [
+          "いま開いているのは、1つのHTMLにまとめた単一ファイル版です。中身は同じですが、アプリにするための添え物（表示名・アイコン・圏外対応）が付いていません。",
+          "このまま「ホーム画面に追加」を押すこともできますが、できるのはただの近道です。開くとふつうにブラウザが立ち上がり、全画面にも、圏外で開けるようにもなりません。",
+          "アプリにするには、配信版（dist-pwa の6ファイル）を https:// で配信できる場所に置いてください。",
+          "置き場所は情報管理担当に相談してください。この画面の下にある依頼文をそのまま渡せます。",
+        ],
       };
     case "iPhone以外":
       return {
