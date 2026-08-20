@@ -67,6 +67,14 @@ import {
   wipe as wipeStore,
 } from "./storage";
 import { currentBuildLabel } from "./buildInfo";
+import {
+  buildChecks,
+  overall,
+  reportText,
+  type Check,
+  type CheckLevel,
+  type Env,
+} from "./diagnostics";
 
 // 保存領域はモジュール読み込み時に一度だけ取得する。
 const store = browserStore();
@@ -82,6 +90,7 @@ const screens = [
   "疎明審査",
   "出力",
   "保存・消去",
+  "動作確認",
 ] as const;
 type Screen = (typeof screens)[number];
 
@@ -122,7 +131,7 @@ export default function App() {
         </div>
       </header>
 
-      <nav className="no-print px-3 pt-3 max-w-6xl mx-auto grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-1.5">
+      <nav className="no-print px-3 pt-3 max-w-6xl mx-auto grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
         {screens.map((s) => (
           <button
             key={s}
@@ -154,6 +163,7 @@ export default function App() {
         {screen === "場所・目的物" && <PlacesScreen {...props} />}
         {screen === "疎明審査" && <ReviewScreen findings={findings} summary={summary} />}
         {screen === "出力" && <OutputScreen r={r} notify={notify} />}
+        {screen === "動作確認" && <DiagnosticsScreen notify={notify} />}
         {screen === "保存・消去" && (
           <StorageScreen
             r={r}
@@ -1688,6 +1698,105 @@ function StorageScreen({
           onChange={(e) => setJson(e.target.value)}
           placeholder="ここにJSONを貼り付けて「JSONを取り込む」を押します。"
         />
+      </Section>
+    </>
+  );
+}
+
+// ── 動作確認 ──────────────────────────────────────────────────
+// 配布先の端末はこちらから触れない。「動かない」と言われたときに、
+// 端末自身に状態を答えさせる。事件情報は一切扱わない画面。
+
+const levelStyle: Record<CheckLevel, string> = {
+  良: "border-emerald-300 bg-emerald-50",
+  注意: "border-amber-300 bg-amber-50",
+  不可: "border-red-300 bg-red-50",
+  情報: "border-slate-200 bg-white",
+};
+const levelBadge: Record<CheckLevel, string> = {
+  良: "bg-emerald-600 text-white",
+  注意: "bg-amber-500 text-white",
+  不可: "bg-red-600 text-white",
+  情報: "bg-slate-300 text-slate-800",
+};
+
+/** 実行環境を測る。測定できない項目は「使えない」側に倒す。 */
+const measureEnv = (): Env => ({
+  userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
+  protocol: typeof location === "undefined" ? "" : location.protocol,
+  storage: storageAvailable(store),
+  sharedStorage: isSharedFileStorage(),
+  clipboard:
+    typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.writeText,
+  print: typeof window !== "undefined" && typeof window.print === "function",
+  buildLabel: currentBuildLabel(),
+});
+
+function DiagnosticsScreen({ notify }: { notify: (m: string) => void }) {
+  const env = useMemo(measureEnv, []);
+  const checks = useMemo(() => buildChecks(env), [env]);
+  const total = overall(checks);
+  const text = useMemo(() => reportText(env, checks), [env, checks]);
+
+  return (
+    <>
+      <Section
+        title="動作確認"
+        note="この端末でツールが正しく動くかを確認します。事件情報は一切扱いません。結果はそのまま担当者へ伝えられます。"
+      >
+        <div
+          className={`rounded-xl border p-3 ${
+            total === "不可"
+              ? "border-red-400 bg-red-50"
+              : total === "注意"
+                ? "border-amber-400 bg-amber-50"
+                : "border-emerald-400 bg-emerald-50"
+          }`}
+        >
+          <p className="font-bold">
+            総合判定：
+            {total === "良"
+              ? "この端末で使えます。"
+              : total === "注意"
+                ? "使えますが、制限があります。"
+                : "この端末では使えません。"}
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          {checks.map((c: Check) => (
+            <div key={c.label} className={`rounded-xl border p-3 ${levelStyle[c.level]}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${levelBadge[c.level]}`}>
+                  {c.level}
+                </span>
+                <span className="text-sm font-semibold">{c.label}</span>
+                <span className="text-sm">{c.value}</span>
+              </div>
+              {c.advice && <p className="mt-1.5 text-xs text-slate-700">{c.advice}</p>}
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section
+        title="担当者へ伝える"
+        note="下の内容をコピーして、係長や情報管理担当へ渡してください。事件情報は含まれません。"
+      >
+        <pre className="doc rounded-lg bg-slate-100 p-3 text-xs">{text}</pre>
+        <button
+          className="btn bg-green-700 text-white text-sm"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(text);
+              notify("コピーしました。");
+            } catch {
+              notify("コピーできませんでした。上の文字を選択してコピーしてください。");
+            }
+          }}
+        >
+          クリップボードにコピー
+        </button>
       </Section>
     </>
   );

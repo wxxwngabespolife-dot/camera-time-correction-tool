@@ -23,6 +23,11 @@ export default defineConfig(({ mode }) => {
     build: single
       ? {
           outDir: "dist-single",
+          // 配布先は組織が管理する端末で、ブラウザの版が古いまま固定されていることがある。
+          // Viteの既定（Chrome111/Edge111）だと、それより古い環境では構文解析に失敗して
+          // 画面が真っ白になる。原因が利用者に分からない壊れ方なので、対象を下げておく。
+          // 併せてHTML側に、動かなかったときの案内を静的に置いている。
+          target: ["chrome87", "edge88", "firefox78", "safari14"],
           // 1つのHTMLに畳み込むため、チャンクを分割させない。
           assetsInlineLimit: Number.MAX_SAFE_INTEGER,
           cssCodeSplit: false,
