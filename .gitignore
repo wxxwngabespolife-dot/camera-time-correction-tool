@@ -2,6 +2,7 @@ node_modules
 dist
 dist-single
 dist-pwa
+dist-pwa-warrant.zip
 *.tsbuildinfo
 .env*
 .DS_Store
