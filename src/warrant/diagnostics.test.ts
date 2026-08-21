@@ -85,6 +85,7 @@ const env = (over: Partial<Env> = {}): Env => ({
   print: true,
   standalone: false,
   serviceWorker: "有効",
+  manifest: "読める",
   buildLabel: "版 令和8年8月20日",
   ...over,
 });
@@ -126,7 +127,9 @@ describe("診断の一覧", () => {
 
   it("http配信では圏外で開けないことを明示する", () => {
     // 署内サーバをhttpで立てた場合。アイコンは作れるのに圏外で開けない、が起きる。
-    const checks = buildChecks(env({ protocol: "http:", serviceWorker: "登録できない" }));
+    const checks = buildChecks(
+      env({ protocol: "http:", serviceWorker: "登録できない", manifest: "読める" }),
+    );
     const off = checks.find((c) => c.label === "オフライン")!;
     expect(off.value).toBe("オフライン対応なし");
     expect(off.advice).toContain("単一ファイル版");
@@ -134,9 +137,30 @@ describe("診断の一覧", () => {
 
   it("ファイルとして開いていれば、圏外でも開ける", () => {
     const checks = buildChecks(
-      env({ protocol: "file:", sharedStorage: true, serviceWorker: "登録できない" }),
+      env({
+        protocol: "file:",
+        sharedStorage: true,
+        serviceWorker: "登録できない",
+        manifest: "確認していない",
+      }),
     );
     expect(checks.find((c) => c.label === "オフライン")!.level).toBe("良");
+  });
+
+  it("宣言だけあってマニフェストが取れないときは注意にする", () => {
+    // IISで拡張子が未登録のときに起きる。追加してもただの近道になる。
+    const checks = buildChecks(env({ manifest: "取得できない" }));
+    const m = checks.find((c) => c.label === "配信の設定")!;
+    expect(m.level).toBe("注意");
+    expect(m.advice).toContain(".webmanifest");
+    expect(overall(checks)).toBe("注意");
+  });
+
+  it("単一ファイル版では配信の設定を問題にしない", () => {
+    const checks = buildChecks(env({ manifest: "確認していない", protocol: "file:" }));
+    const m = checks.find((c) => c.label === "配信の設定")!;
+    expect(m.level).toBe("情報");
+    expect(m.advice).toBeUndefined();
   });
 
   it("file:// では保存の分離を注意にする", () => {

@@ -6,6 +6,7 @@ import {
   iosBrowser,
   offlineReadiness,
   parseIos,
+  probeManifest,
   secureForServiceWorker,
   type InstallEnv,
 } from "./platform";
@@ -186,6 +187,53 @@ describe("手順の文面", () => {
   it("起動中は、印刷の導線が変わることを伝える", () => {
     // 全画面表示ではSafariの共有ボタンが無くなる。ここを黙っていると詰まる。
     expect(installGuide("アプリとして起動中").note).toContain("印刷");
+  });
+});
+
+describe("マニフェストが本当に置いてあるか", () => {
+  const res = (init: { ok: boolean; body: string }) =>
+    ({ ok: init.ok, text: async () => init.body }) as unknown as Response;
+
+  it("取得できて中身が読めれば「読める」", async () => {
+    const f = async () => res({ ok: true, body: '{"name":"x"}' });
+    expect(await probeManifest("https://x/manifest.webmanifest", f as typeof fetch)).toBe("読める");
+  });
+
+  it("404なら「取得できない」", async () => {
+    // IISのように未知の拡張子へ404を返すサーバで実際に起きる。
+    // 宣言だけ残って中身が無く、追加してもただの近道になる。
+    const f = async () => res({ ok: false, body: "not found" });
+    expect(await probeManifest("https://x/manifest.webmanifest", f as typeof fetch)).toBe(
+      "取得できない",
+    );
+  });
+
+  it("200でもエラーページが返っていれば「取得できない」", async () => {
+    const f = async () => res({ ok: true, body: "<html>error</html>" });
+    expect(await probeManifest("https://x/manifest.webmanifest", f as typeof fetch)).toBe(
+      "取得できない",
+    );
+  });
+
+  it("通信できないときは断定しない", async () => {
+    // 圏外かもしれない。サーバの設定不足と決めつけない。
+    const f = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    expect(await probeManifest("https://x/manifest.webmanifest", f as typeof fetch)).toBe(
+      "確認していない",
+    );
+  });
+
+  it("宣言が無ければ確かめに行かない", async () => {
+    // 単一ファイル版。取りに行くと説明のいらない404が出る。
+    let called = false;
+    const f = async () => {
+      called = true;
+      return res({ ok: true, body: "{}" });
+    };
+    expect(await probeManifest(null, f as typeof fetch)).toBe("確認していない");
+    expect(called).toBe(false);
   });
 });
 

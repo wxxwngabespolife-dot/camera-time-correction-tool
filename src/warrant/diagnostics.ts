@@ -7,7 +7,7 @@
 // 判定はブラウザが名乗る文字列に基づく。名乗りは偽装も省略もできるため、
 // 断定はせず「判定できない」を用意する。
 
-import { offlineReadiness } from "./platform";
+import { offlineReadiness, type ManifestState } from "./platform";
 import { registrable, worksOffline, type SwStatus } from "./sw-client";
 
 /** ビルド時に指定した対応の下限。vite.config.ts の build.target と揃える。 */
@@ -82,6 +82,8 @@ export type Env = {
   standalone: boolean;
   /** サービスワーカーの状態。圏外で起動できるかを左右する。 */
   serviceWorker: SwStatus;
+  /** マニフェストを実際に取得できたか。アプリになるかどうかを左右する。 */
+  manifest: ManifestState;
   buildLabel: string;
 };
 
@@ -140,6 +142,20 @@ export const buildChecks = (env: Env): Check[] => {
           : offline === "オフライン対応なし"
             ? "この配り方では、圏外で開けません。圏外でも開きたいときは、単一ファイル版を端末に置いて使うか、https:// で配信された配信版を使ってください。"
             : undefined,
+    },
+    {
+      label: "配信の設定",
+      value:
+        env.manifest === "読める"
+          ? "アプリとして配信されている"
+          : env.manifest === "取得できない"
+            ? "設定が足りない（マニフェストを取得できない）"
+            : "配信版ではない",
+      level: env.manifest === "取得できない" ? "注意" : env.manifest === "読める" ? "良" : "情報",
+      advice:
+        env.manifest === "取得できない"
+          ? "サーバにマニフェストが置かれていないか、拡張子 .webmanifest が返せていません。このままホーム画面に追加しても、全画面にならず、ただの近道になります。設置担当にこの行を伝えてください。"
+          : undefined,
     },
     {
       label: "保存領域",

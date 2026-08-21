@@ -195,6 +195,50 @@ export const hostingRequest = (info: { buildLabel: string; fingerprint?: string 
     "※この依頼文に事件情報は含まれていません。",
   ].join("\n");
 
+export type ManifestState =
+  /** 実際に取得でき、中身も読めた。 */
+  | "読める"
+  /** 宣言はあるのに取得できない。サーバの設定不足。 */
+  | "取得できない"
+  /** 配信版ではない、または圏外で確かめられない。断定しない。 */
+  | "確認していない";
+
+/** HTMLが宣言しているマニフェストの場所。無ければ null。 */
+export const manifestHref = (): string | null =>
+  typeof document === "undefined"
+    ? null
+    : (document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.href ?? null);
+
+/**
+ * マニフェストが本当に取得できるかを確かめる。
+ *
+ * 宣言があることと、置いてあることは別である。実測したところ、IISのように
+ * 未知の拡張子へ404を返すサーバでは、宣言だけが残って中身が無い状態になる。
+ * このとき利用者から見ると「手順どおり追加したのに、ただの近道ができただけ」
+ * になり、原因が分からない。宣言の有無だけで判断してはいけない。
+ *
+ * なお、MIME種別の誤り（text/plain で返す等）は実測では影響しなかった。
+ * 効くのは取得できるかどうかである。
+ *
+ * 取りに行けなかったときは「取得できない」と断定しない。圏外かもしれないため。
+ */
+export const probeManifest = async (
+  href: string | null,
+  fetcher: typeof fetch = fetch,
+): Promise<ManifestState> => {
+  if (!href) return "確認していない";
+  try {
+    const res = await fetcher(href);
+    if (!res.ok) return "取得できない";
+    // 200でもエラーページが返っていることがある。読めることまで確かめる。
+    JSON.parse(await res.text());
+    return "読める";
+  } catch (e) {
+    // JSONとして読めなかった場合と、通信できなかった場合を分ける。
+    return e instanceof SyntaxError ? "取得できない" : "確認していない";
+  }
+};
+
 export type Guide = { heading: string; steps: string[]; note?: string };
 
 /** 状態ごとの手順。画面にそのまま並べる。 */

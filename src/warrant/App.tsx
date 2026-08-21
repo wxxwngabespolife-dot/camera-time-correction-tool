@@ -79,9 +79,12 @@ import {
   hostingRequest,
   installGuide,
   installState,
+  manifestHref,
   offlineReadiness,
+  probeManifest,
   readInstallEnv,
   type InstallState,
+  type ManifestState,
 } from "./platform";
 import {
   cacheFingerprint,
@@ -117,6 +120,7 @@ export default function App() {
   const [persist, setPersist] = useState(() => loadPersist(store));
   const [toast, setToast] = useState("");
   const [swStatus, setSwStatus] = useState<SwStatus>("対応していない");
+  const [manifest, setManifest] = useState<ManifestState>("確認していない");
   const sw = useRef<SwHandle | null>(null);
 
   const findings = useMemo(() => review(r), [r]);
@@ -130,6 +134,18 @@ export default function App() {
   // 単一ファイルとして開かれているときは何もしない。
   useEffect(() => {
     sw.current = startServiceWorker(setSwStatus);
+  }, []);
+
+  // 宣言だけあって置かれていない、という設置ミスを拾う。
+  // 単一ファイル版では宣言が無いので、取りに行かない。
+  useEffect(() => {
+    let alive = true;
+    probeManifest(manifestHref()).then((m) => {
+      if (alive) setManifest(m);
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const notify = (m: string) => {
@@ -207,8 +223,12 @@ export default function App() {
         {screen === "場所・目的物" && <PlacesScreen {...props} />}
         {screen === "疎明審査" && <ReviewScreen findings={findings} summary={summary} />}
         {screen === "出力" && <OutputScreen r={r} notify={notify} />}
-        {screen === "アプリにする" && <InstallScreen swStatus={swStatus} notify={notify} />}
-        {screen === "動作確認" && <DiagnosticsScreen swStatus={swStatus} notify={notify} />}
+        {screen === "アプリにする" && (
+          <InstallScreen swStatus={swStatus} manifest={manifest} notify={notify} />
+        )}
+        {screen === "動作確認" && (
+          <DiagnosticsScreen swStatus={swStatus} manifest={manifest} notify={notify} />
+        )}
         {screen === "保存・消去" && (
           <StorageScreen
             r={r}
@@ -1782,9 +1802,11 @@ const installDiff: Array<{ item: string; browser: string; app: string }> = [
 
 function InstallScreen({
   swStatus,
+  manifest,
   notify,
 }: {
   swStatus: SwStatus;
+  manifest: ManifestState;
   notify: (m: string) => void;
 }) {
   const env = useMemo(readInstallEnv, []);
@@ -1829,6 +1851,19 @@ function InstallScreen({
         title="アプリにする"
         note="ホーム画面にアイコンを置いて、ブラウザではなくアプリとして開けるようにします。この画面では事件情報を扱いません。"
       >
+        {/* 宣言はあるのに置かれていない、という設置ミス。手順どおり進めても
+            ただの近道ができるだけになるので、手順より前に出す。 */}
+        {manifest === "取得できない" && (
+          <div className="rounded-xl border border-red-400 bg-red-50 p-3">
+            <p className="font-bold text-red-900">サーバの設定が足りません</p>
+            <p className="mt-1 text-sm text-red-800">
+              アプリの情報を書いたファイル（マニフェスト）を、サーバから取得できませんでした。
+              このまま下の手順で追加しても、<b>全画面にならず、ただの近道ができるだけ</b>です。
+              下の依頼文を設置担当へ渡して、置き直しを依頼してください。
+            </p>
+          </div>
+        )}
+
         <div className={`rounded-xl border p-3 ${stateTone[state]}`}>
           <p className="font-bold">{guide.heading}</p>
           <ol className="mt-2 space-y-2">
@@ -1984,7 +2019,7 @@ const levelBadge: Record<CheckLevel, string> = {
 };
 
 /** 実行環境を測る。測定できない項目は「使えない」側に倒す。 */
-const measureEnv = (swStatus: SwStatus): Env => ({
+const measureEnv = (swStatus: SwStatus, manifest: ManifestState): Env => ({
   userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
   protocol: typeof location === "undefined" ? "" : location.protocol,
   storage: storageAvailable(store),
@@ -1994,17 +2029,20 @@ const measureEnv = (swStatus: SwStatus): Env => ({
   print: typeof window !== "undefined" && typeof window.print === "function",
   standalone: readInstallEnv().standalone,
   serviceWorker: swStatus,
+  manifest,
   buildLabel: currentBuildLabel(),
 });
 
 function DiagnosticsScreen({
   swStatus,
+  manifest,
   notify,
 }: {
   swStatus: SwStatus;
+  manifest: ManifestState;
   notify: (m: string) => void;
 }) {
-  const env = useMemo(() => measureEnv(swStatus), [swStatus]);
+  const env = useMemo(() => measureEnv(swStatus, manifest), [swStatus, manifest]);
   const checks = useMemo(() => buildChecks(env), [env]);
   const total = overall(checks);
   const text = useMemo(() => reportText(env, checks), [env, checks]);
