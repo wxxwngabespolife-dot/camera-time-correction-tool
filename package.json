@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
+    "build:single": "tsc -b && vite build --mode single",
+    "build:pwa": "tsc -b && vite build --mode pwa",
     "test": "vitest run",
     "typecheck": "tsc -b --pretty false"
   },
@@ -16,6 +18,7 @@
     "react-dom": "latest"
   },
   "devDependencies": {
+    "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
     "typescript": "latest",
